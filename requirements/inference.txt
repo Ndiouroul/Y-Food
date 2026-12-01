@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+pydantic
+numpy
+onnxruntime
+orjson
+confluent-kafka
+requests
+#prometheus-client

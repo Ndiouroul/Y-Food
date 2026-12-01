@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <link rel="stylesheet" href="{{url_for('static', filename='dist/output.css')}}">
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <meta http-equiv="X-UA-Compatible" content="ie=edge">
+    <link rel="icon" type="image/x-icon" href="{{ url_for('main.serve_storage_file', folder='images', filename='local_1.svg') }}">
+    <title>Tableau de bord</title>
+</head>
+<body class="w-screen h-screen">
+    {% include 'includes/navbar.html' %}
+
+    {#
+        Hypothèses sur le contexte Jinja disponible (à adapter aux noms réels de ton app) :
+        - current_user.role          : code du rôle -> 'admin' | 'owner' | 'manager' | 'employee' | 'delivery' | 'customer'
+                                        (correspond aux codes de la table `roles` de PostgresInitializer ;
+                                        'admin' et 'owner' partagent le même menu : le propriétaire EST
+                                        l'admin de son propre établissement, pas de super-admin séparé pour l'instant)
+        - current_user.job_function  : uniquement pertinent quand role == 'employee' ->
+                                        'cuisinier' | 'serveur' | 'caissier' | 'vendeur' | None
+                                        (un employé "générique" sans fonction précise ne voit que le menu de base)
+        Le filtrage est fait côté serveur : un profil n'a jamais dans le HTML les liens des autres
+        profils, contrairement à un simple masquage CSS/JS.
+
+        Chaque option de menu porte un attribut data-url : c'est l'endpoint Flask que dashboard-index.js
+        va appeler en AJAX pour remplir #bloc-main quand on clique dessus (le contenu précédent est
+        entièrement vidé avant l'injection du nouveau). Les valeurs ci-dessous sont des conventions de
+        nommage à faire correspondre à tes vraies routes.
+    #}
+    {% set role = current_user.role %}
+    {% set job = current_user.job_function %}
+
+    <!-- Bouton "ruban" : uniquement visible en dessous du breakpoint lg, ouvre/ferme le menu mobile -->
+    <button id="sidebar-toggle" type="button" aria-label="Ouvrir le menu"
+            class="lg:hidden fixed top-[60px] left-3 z-50 w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-lg">
+        <i class="fa-solid fa-bars"></i>
+    </button>
+
+    <div class="pt-12.5 w-full h-full flex relative">
+
+        <!-- ============ COLONNE GAUCHE : navigation (200px max en desktop, ruban en mobile) ============ -->
+        <aside id="sidebar"
+               class="hidden lg:flex lg:flex-col
+                      w-full lg:w-[200px] lg:min-w-[200px] lg:max-w-[200px]
+                      absolute lg:static top-0 left-0 z-40
+                      max-h-[80vh] lg:max-h-none overflow-y-auto
+                      h-full lg:h-full bg-blue-600 px-2 py-4 flex-col gap-3 shadow-2xl lg:shadow-none">
+
+            <p data-url="/dashboard/overview" id="nav-overview" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                <i class="fa-solid fa-chart-line pr-2"></i> Tableau de bord
+            </p>
+
+            {% if role == 'admin' or role == 'owner' %}
+                {# ================= PROPRIÉTAIRE / ADMIN DE L'ÉTABLISSEMENT =================
+                   Le propriétaire d'un restaurant obtient d'office le rôle admin sur son propre
+                   établissement (pas de distinction séparée "super-admin plateforme" pour l'instant) :
+                   même menu pour 'admin' et 'owner'. #}
+                <p data-url="/dashboard/establishments" id="nav-my-establishments" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-store pr-2"></i> Mes établissements
+                </p>
+                <p data-url="/dashboard/menu" id="nav-menu" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-utensils pr-2"></i> Menu &amp; produits
+                </p>
+                <p data-url="/dashboard/orders" id="nav-orders" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-receipt pr-2"></i> Commandes
+                </p>
+                <p data-url="/dashboard/staff" id="nav-staff" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-users pr-2"></i> Personnel
+                </p>
+                <p data-url="/dashboard/deliveries" id="nav-deliveries" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-truck pr-2"></i> Livraisons
+                </p>
+                <p data-url="/dashboard/reference-data" id="nav-reference-data" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-tags pr-2"></i> Cuisines &amp; catégories
+                </p>
+                <p data-url="/dashboard/stats" id="nav-stats" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-chart-pie pr-2"></i> Statistiques
+                </p>
+                <p data-url="/dashboard/settings" id="nav-settings-establishment" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-gear pr-2"></i> Paramètres établissement
+                </p>
+
+            {% elif role == 'manager' %}
+                {# ================= MANAGER : pilotage d'un établissement ================= #}
+                <p data-url="/dashboard/orders" id="nav-orders" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-receipt pr-2"></i> Commandes
+                </p>
+                <p data-url="/dashboard/menu" id="nav-menu" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-utensils pr-2"></i> Menu &amp; produits
+                </p>
+                <p data-url="/dashboard/staff" id="nav-staff" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-users pr-2"></i> Personnel
+                </p>
+                <p data-url="/dashboard/deliveries" id="nav-deliveries" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-truck pr-2"></i> Livraisons
+                </p>
+                <p data-url="/dashboard/stats" id="nav-stats" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-chart-pie pr-2"></i> Statistiques
+                </p>
+
+            {% elif role == 'employee' and job == 'cuisinier' %}
+                {# ================= CUISINIER : écran cuisine (KDS) ================= #}
+                <p data-url="/dashboard/kitchen/queue" id="nav-kitchen-queue" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-fire-burner pr-2"></i> Commandes à préparer
+                </p>
+                <p data-url="/dashboard/kitchen/history" id="nav-kitchen-history" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-clock-rotate-left pr-2"></i> Historique cuisine
+                </p>
+
+            {% elif role == 'employee' and job == 'serveur' %}
+                {# ================= SERVEUR : salle et service ================= #}
+                <p data-url="/dashboard/tables" id="nav-tables" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-chair pr-2"></i> Salle / Tables
+                </p>
+                <p data-url="/dashboard/orders/new" id="nav-new-order" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-pen-to-square pr-2"></i> Prendre une commande
+                </p>
+                <p data-url="/dashboard/orders/ready" id="nav-ready-orders" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-bell-concierge pr-2"></i> Prêt à servir
+                </p>
+
+            {% elif role == 'employee' and job == 'caissier' %}
+                {# ================= CAISSIER : encaissement ================= #}
+                <p data-url="/dashboard/checkout" id="nav-checkout" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-cash-register pr-2"></i> Encaissement
+                </p>
+                <p data-url="/dashboard/payments/history" id="nav-payments-history" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-receipt pr-2"></i> Historique des paiements
+                </p>
+
+            {% elif role == 'employee' and job == 'vendeur' %}
+                {# ================= VENDEUR : vente au comptoir ================= #}
+                <p data-url="/dashboard/pos" id="nav-pos" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-cash-register pr-2"></i> Point de vente
+                </p>
+                <p data-url="/dashboard/products/available" id="nav-products-available" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-box-open pr-2"></i> Produits disponibles
+                </p>
+
+            {% elif role == 'employee' %}
+                {# ================= EMPLOYÉ sans fonction précise : menu minimal ================= #}
+                <p data-url="/dashboard/orders" id="nav-orders" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-receipt pr-2"></i> Commandes
+                </p>
+
+            {% elif role == 'delivery' %}
+                {# ================= LIVREUR : ses livraisons =================
+                   "Livraisons proposées" = deliveries.status = 'assigned' ET driver_id = ce livreur,
+                   mais pas encore confirmées par lui -> il peut valider (passe à 'picked_up' une fois
+                   récupérée) ou décliner (driver_id remis à NULL, status repasse à 'pending' pour
+                   qu'un autre livreur puisse être proposé). #}
+                <p data-url="/dashboard/deliveries/offers" id="nav-delivery-offers" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-bell pr-2"></i> Livraisons proposées
+                </p>
+                <p data-url="/dashboard/deliveries/mine" id="nav-my-deliveries" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-truck-fast pr-2"></i> Mes livraisons en cours
+                </p>
+                <p data-url="/dashboard/deliveries/history" id="nav-delivery-history" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-clock-rotate-left pr-2"></i> Historique
+                </p>
+                <p data-url="/dashboard/vehicle" id="nav-vehicle" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-motorcycle pr-2"></i> Mon véhicule
+                </p>
+                <p data-url="/dashboard/availability" id="nav-availability" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-toggle-on pr-2"></i> Ma disponibilité
+                </p>
+
+            {% elif role == 'customer' %}
+                {# ================= CLIENT : rarement utile ici, prévu par cohérence avec `roles` ================= #}
+                <p data-url="/dashboard/orders/mine" id="nav-my-orders" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-receipt pr-2"></i> Mes commandes
+                </p>
+            {% endif %}
+
+            <div class="mt-auto flex flex-col gap-3">
+                <p data-url="/dashboard/profile" id="nav-profile" class="nav-item w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-user pr-2"></i> Mon profil
+                </p>
+                <!-- Pas de data-url : la déconnexion est une vraie navigation, pas un chargement AJAX -->
+                <a href="{{ url_for('auth.logout') }}" id="nav-logout" class="block w-[94%] text-white cursor-pointer p-2 border border-white rounded-[.7rem] transform-transition duration-200 active:scale-102 font-bold hover:translate-x-3">
+                    <i class="fa-solid fa-right-from-bracket pr-2"></i> Déconnexion
+                </a>
+            </div>
+        </aside>
+
+        <!-- Voile derrière le ruban mobile : cliquer en dehors du menu le referme -->
+        <div id="sidebar-backdrop" class="hidden lg:hidden fixed inset-0 bg-black/40 z-30"></div>
+
+        <!-- ============ COLONNE DROITE : zone de remplissage ============ -->
+        <div id="bloc-main" class="flex-1 w-full h-full bg-slate-100 overflow-y-auto">
+
+        </div>
+    </div>
+
+    <script type="module" src="{{ url_for('static', filename='js/dashboard/dashboard-index.js')}}"></script>
+</body>
+</html>

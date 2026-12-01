@@ -1,0 +1,15 @@
+numpy
+pandas
+scipy
+kafka-python
+requests
+tqdm
+python-dotenv
+confluent-kafka
+minio
+pymupdf
+python-docx
+PyMuPDF
+psycopg2-binary
+python-arango
+

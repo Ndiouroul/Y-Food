@@ -1,0 +1,9 @@
+python-dotenv
+confluent-kafka
+redis
+psycopg2-binary
+python-arango
+pydantic
+minio
+python-dateutil
+python-magic
