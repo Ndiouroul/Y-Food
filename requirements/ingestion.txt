@@ -1,7 +1,7 @@
 scrapy
 curl_cffi
 requests
-minio
+boto3
 python-magic
 confluent-kafka
 tqdm

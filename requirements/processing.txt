@@ -6,7 +6,7 @@ requests
 tqdm
 python-dotenv
 confluent-kafka
-minio
+boto3
 pymupdf
 python-docx
 PyMuPDF

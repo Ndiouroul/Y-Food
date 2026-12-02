@@ -16,7 +16,7 @@ flask-socketio
 psycopg2-binary
 python-arango
 pydantic
-minio
+boto3
 python-dateutil
 pytz
 Pillow
