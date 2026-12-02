@@ -33,8 +33,15 @@ def dashboard():
 
 
 @route_blueprint.route('/inscription', methods=['GET'])
+@route_blueprint.route('/register', methods=['GET'])
+@route_blueprint.route('/signup', methods=['GET'])
 def signup():
     return render_template('signup.html')
+
+
+@route_blueprint.route('/connexion', methods=['GET'])
+def connexion():
+    return render_template('login.html')
 
 
 @route_blueprint.route('/send-link-recovery', methods=['GET'])
