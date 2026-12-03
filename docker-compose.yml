@@ -7,7 +7,6 @@ services:
     build:
       context: .
       dockerfile: dockerfiles/Dockerfile.bootstrap
-    container_name: dash_bootstrap
     restart: "no"
     volumes:
       - ./bootstrap:/app
@@ -65,8 +64,8 @@ services:
       dockerfile: dockerfiles/Dockerfile.interface
     container_name: delivery_app
     restart: unless-stopped
-    ports:
-      - "5001:5001"
+    expose:
+      - "5001"
     volumes:
       - ./delivery:/app
       - ./delivery/storage:/app/storage
@@ -102,7 +101,7 @@ services:
     env_file:
       - .env
     ports:
-      - "05314:05314"
+      - "5316:05314"
     environment:
       KAFKA_BOOTSTRAP_SERVERS: redpanda_broker:9092
       POSTGRES_HOST: postgres
