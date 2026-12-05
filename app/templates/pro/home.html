@@ -1,0 +1,40 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge, est_status, empty %}
+{% block title %}Espace professionnel{% endblock %}
+{% block main %}
+{% call page_head('Espace professionnel', 'Vos comptes, vos établissements et vos postes de travail') %}{% endcall %}
+{% if establishments %}
+<div class="est-grid">{% for e in establishments %}
+  <div class="est-card"><div class="est-cover" style="--c:{{ e.accent }};height:80px"><span class="est-logo">{{ e.name | initials }}</span></div>
+    <div class="est-body"><div class="row between"><strong>{{ e.name }}</strong>{{ est_status(statuses[e.id][0], statuses[e.id][1]) }}</div>
+      <p class="small muted" style="margin:.3rem 0">{{ 'Propriétaire' if owner(e) else 'Membre de l\'équipe' }}{% if counts.get(e.id) %} · {{ counts[e.id].values() | sum }} commande(s) en cours{% endif %}</p>
+      <div class="row"><a class="btn btn-sm" href="{{ url_for('pro.dashboard', est_id=e.id) }}">Ouvrir</a>
+        {% if e.status == 'published' %}<a class="btn btn-sm btn-ghost" href="{{ url_for('public.establishment', slug=e.slug) }}">Page publique</a>{% endif %}</div></div></div>
+{% endfor %}</div>
+{% else %}{{ empty('fa-store', 'Aucun établissement pour le moment.') }}{% endif %}
+
+<div class="grid g2" style="margin-top:1.5rem;align-items:start">
+  <div class="card"><div class="card-head"><h3>Mes comptes professionnels</h3></div>
+    {% if accounts_list %}<div class="table-wrap"><table class="table"><tbody>{% for a in accounts_list %}<tr>
+      <td><a href="{{ url_for('pro.account', account_id=a.id) }}"><strong>{{ a.name }}</strong></a><div class="small muted">{{ seller_classes[a.seller_class] }} · {% for c in a.activity_codes %}{{ activity_map[c].name if c in activity_map else c }}{{ ', ' if not loop.last }}{% endfor %}</div></td>
+      <td>{{ badge(a.qualification_status) }}</td></tr>{% endfor %}</tbody></table></div>
+    {% else %}<div class="card-body muted">Aucun compte professionnel.</div>{% endif %}
+    <div class="card-body"><details class="inline"><summary><i class="fa-solid fa-plus"></i> Nouveau compte professionnel</summary>
+      <form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="account">
+        <div class="grid g2"><div class="field"><label>Nom commercial</label><input name="name" required></div>
+          <div class="field"><label>Catégorie</label><select name="seller_class">{% for k, v in seller_classes.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+          <div class="field"><label>NINEA / RCCM</label><input name="legal_id"></div><div class="field"><label>Téléphone</label><input name="phone"></div></div>
+        <div class="field"><label>Activités</label><div class="grid g2">{% for a in activities %}<label class="opt"><input type="checkbox" name="activity_codes" value="{{ a.code }}"> {{ a.name }}</label>{% endfor %}</div></div>
+        <button class="btn">Créer le compte</button></form></details></div>
+  </div>
+  {% set creatable = accounts_list | selectattr('qualification_status', 'in', ['qualified', 'pending', 'review']) | list %}
+  <div class="card card-body"><h3>Créer un établissement</h3>
+    {% if creatable %}<form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="establishment">
+      <div class="field"><label>Compte</label><select name="account_id">{% for a in creatable %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select></div>
+      <div class="field"><label>Nom de l'établissement</label><input name="name" required></div>
+      <div class="field"><label>Activités (parmi celles déclarées sur le compte)</label><div class="grid g2">{% for a in activities %}<label class="opt"><input type="checkbox" name="activity_codes" value="{{ a.code }}"> {{ a.name }}</label>{% endfor %}</div></div>
+      <button class="btn">Créer</button>
+      <p class="small muted">La publication n'est possible qu'après qualification alimentaire du compte par Y-Food.</p></form>
+    {% else %}<p class="muted">Créez d'abord un compte professionnel.</p>{% endif %}</div>
+</div>
+{% endblock %}

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="auth-wrap">
+  <aside class="auth-side">
+    <img src="{{ url_for('static', filename='img/logo-y.svg') }}" alt="" style="width:64px;margin-bottom:1.5rem">
+    <h2>{% block side_title %}Les bonnes adresses du quartier, en quelques gestes.{% endblock %}</h2>
+    <ul style="list-style:none;padding:0;display:grid;gap:.8rem;margin-top:1.5rem">
+      <li><i class="fa-solid fa-check" style="color:#fde68a"></i> Cartes et plats du jour validés</li>
+      <li><i class="fa-solid fa-check" style="color:#fde68a"></i> Disponibilités confirmées en caisse</li>
+      <li><i class="fa-solid fa-check" style="color:#fde68a"></i> Livraison suivie avec Y-Transit</li>
+      <li><i class="fa-solid fa-check" style="color:#fde68a"></i> Paiement Wave et Orange Money</li>
+    </ul>
+  </aside>
+  <section class="auth-main"><div class="auth-card">{% block card %}{% endblock %}</div></section>
+</main>
+{% endblock %}

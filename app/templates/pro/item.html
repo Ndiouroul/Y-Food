@@ -1,0 +1,61 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge %}
+{% block title %}{{ item.name if item else 'Nouvel article' }}{% endblock %}
+{% block main %}
+{% call page_head(item.name if item else 'Nouvel article', 'Toute modification importante repasse en validation alimentaire ; la version publiée reste visible entre-temps.', url_for('pro.catalog_page', est_id=est.id)) %}{% if item %}{{ badge(item.validation_status) }}{% endif %}{% endcall %}
+<div class="grid g2" style="align-items:start">
+  <form class="card card-body form" method="post" enctype="multipart/form-data">{{ csrf() }}<input type="hidden" name="action" value="save">
+    <div class="field"><label>Nom</label><input name="name" required value="{{ item.name if item else '' }}"></div>
+    <div class="grid g2">
+      <div class="field"><label>Catégorie</label><select name="category_code" required>{% for c in categories %}<option value="{{ c.code }}" {{ 'selected' if item and item.category_code == c.code }}>{{ c.name }}</option>{% endfor %}</select></div>
+      <div class="field"><label>Nature</label><select name="kind">{% for k, v in kinds.items() %}<option value="{{ k }}" {{ 'selected' if item and item.kind == k }}>{{ v }}</option>{% endfor %}</select></div>
+      <div class="field"><label>Rubrique</label><select name="section_id"><option value="">—</option>{% for s in sections %}<option value="{{ s.id }}" {{ 'selected' if item and item.section_id == s.id }}>{{ s.name }}</option>{% endfor %}</select></div>
+      <div class="field"><label>Proposé</label><select name="in_catalog"><option value="1">À la carte permanente</option><option value="0" {{ 'selected' if item and not item.in_catalog }}>Uniquement au menu du jour</option></select></div>
+      <div class="field"><label>Prix (FCFA)</label><input name="price" required inputmode="numeric" value="{{ item.price | int if item else '' }}"></div>
+      <div class="field"><label>Unité de vente</label><select name="sale_unit">{% for k, v in units.items() %}<option value="{{ k }}" {{ 'selected' if item and item.sale_unit == k }}>{{ v }}</option>{% endfor %}</select></div>
+      <div class="field"><label>Libellé d'unité</label><input name="unit_label" value="{{ item.unit_label if item else '' }}" placeholder="portion, bouteille 33 cl, kg…"></div>
+      <div class="field"><label>Quantité disponible (vide = non suivie)</label><input name="quantity_available" value="{{ item.quantity_available | qty if item and item.quantity_available is not none else '' }}"></div>
+      <div class="field"><label>Quantité minimale</label><input name="min_order_qty" value="{{ item.min_order_qty | qty if item and item.min_order_qty else '' }}"></div>
+      <div class="field"><label>Tarifs par volume</label><input name="volume_prices" placeholder="10=900 ; 50=850" value="{% if item %}{% for v in item.volume_prices %}{{ v.min_qty }}={{ v.price }}{{ ' ; ' if not loop.last }}{% endfor %}{% endif %}"></div>
+      <div class="field"><label>Disponible de</label><input name="available_from" type="time" value="{{ item.available_from if item else '' }}"></div>
+      <div class="field"><label>à</label><input name="available_until" type="time" value="{{ item.available_until if item else '' }}"></div>
+      <div class="field"><label>Préparation (min)</label><input name="prep_minutes" type="number" min="0" max="600" value="{{ item.prep_minutes if item else 0 }}"></div>
+      <div class="field"><label>Origine déclarée</label><input name="origin" value="{{ item.origin if item else '' }}"></div>
+    </div>
+    <div class="field"><label>Jours (aucun = tous)</label><div class="row">{% for d in range(7) %}<label class="opt"><input type="checkbox" name="available_days" value="{{ d }}" {{ 'checked' if item and d in item.available_days }}> {{ ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'][d] }}</label>{% endfor %}</div></div>
+    <div class="field"><label>Description</label><textarea name="description" rows="4">{{ suggestion or (item.description if item else '') }}</textarea></div>
+    <div class="field"><label>Ingrédients</label><textarea name="ingredients" rows="2">{{ item.ingredients if item else '' }}</textarea></div>
+    <div class="field"><label>Allergènes</label><div class="row">{% for k, v in allergens.items() %}<label class="opt"><input type="checkbox" name="allergens" value="{{ k }}" {{ 'checked' if item and k in item.allergens }}> {{ v }}</label>{% endfor %}</div></div>
+    <div class="grid g2"><div class="field"><label>Conservation</label><input name="storage_info" value="{{ item.storage_info if item else '' }}"></div><div class="field"><label>Conditionnement</label><input name="packaging" value="{{ item.packaging if item else '' }}"></div></div>
+    <div class="field"><label>Photos (PNG, JPG, WebP — 6 Mo max)</label><input type="file" name="images" accept="image/*" multiple>
+      {% if item and item.images %}<div class="row" style="margin-top:.5rem">{% for k in item.images %}<label class="opt"><img src="{{ k | media }}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:8px"><input type="checkbox" name="remove_images" value="{{ k }}"> retirer</label>{% endfor %}</div>{% endif %}</div>
+    <button class="btn btn-lg">Enregistrer et soumettre à validation</button>
+  </form>
+  <div class="stack">
+    <div class="card card-body"><h3><i class="fa-solid fa-wand-magic-sparkles" style="color:var(--violet)"></i> Proposer une description</h3>
+      <p class="small muted">Génération facturée au mot ({{ price_per_word }} FCFA / mot), jamais en cas d'échec. Rien n'est inventé : origine, fraîcheur et composition restent celles que vous déclarez.</p>
+      <form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="describe"><input type="hidden" name="idem" value="{{ idem }}">
+        <input name="name" value="{{ item.name if item else '' }}" placeholder="Nom" required><input type="hidden" name="category_code" value="{{ item.category_code if item else '' }}">
+        <input name="ingredients" value="{{ item.ingredients if item else '' }}" placeholder="Ingrédients"><button class="btn btn-sm btn-outline">Générer</button></form></div>
+    {% if item %}
+    <div class="card card-body"><h3>Options et suppléments</h3>
+      <p class="small muted">Format : Nom du groupe, choix min/max, options « Riz=0 ; Frites=500 ».</p>
+      <form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="options">
+        {% set groups = item.option_groups %}
+        {% for i in range(4) %}{% set g = groups[i] if i < groups | length else none %}
+        <div class="grid g4" style="grid-template-columns:2fr 60px 60px 3fr"><input name="group_{{ i }}_name" value="{{ g.name if g else '' }}" placeholder="Groupe"><input name="group_{{ i }}_min" value="{{ g.min_choices if g else 0 }}"><input name="group_{{ i }}_max" value="{{ g.max_choices if g else 1 }}">
+          <input name="group_{{ i }}_options" value="{% if g %}{% for o in g.options if o.available %}{{ o.name }}={{ o.price_delta | int }}{{ ' ; ' if not loop.last }}{% endfor %}{% endif %}" placeholder="Option=supplément ; …"></div>{% endfor %}
+        <button class="btn btn-sm">Enregistrer les options</button></form></div>
+    {% if item.validation_status in ('rejected', 'review', 'failed') %}<div class="card card-body"><form method="post">{{ csrf() }}<button class="btn btn-sm btn-outline" name="action" value="resubmit">Renvoyer en validation</button></form></div>{% endif %}
+    <div class="card"><div class="card-head"><h3>Validations</h3></div><div class="table-wrap"><table class="table"><tbody>
+      {% for j in history %}<tr><td class="small">{{ j.created_at | dt }}<div class="muted">v{{ j.item_version }} · {{ j.engine }}</div></td><td>{{ badge(j.decision or j.status) }}{% if j.score is not none %} <small>{{ '%.2f' % j.score }}</small>{% endif %}</td><td class="small">{% for r in j.reasons %}<div>• {{ r }}</div>{% endfor %}{% if j.review_note %}<div><strong>Revue :</strong> {{ j.review_note }}</div>{% endif %}</td></tr>
+      {% else %}<tr><td class="muted">Aucune validation.</td></tr>{% endfor %}</tbody></table></div></div>
+    {% if ingredients %}<div class="card card-body"><h3>Recette théorique</h3><p class="small muted">Quantité d'ingrédient par unité vendue. Utilisée pour la décrémentation automatique si vous l'activez. Coût théorique : <strong>{{ cost | fcfa }}</strong>.</p>
+      <form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="recipe">
+        {% for ing in ingredients %}<div class="row"><span class="grow">{{ ing.name }}</span><input name="ingredient_{{ ing.id }}" value="{{ recipe[ing.id].quantity | qty if ing.id in recipe else '' }}" style="width:90px"><select name="unit_{{ ing.id }}">{% for u, l in ing_units.items() %}<option value="{{ u }}" {{ 'selected' if (recipe[ing.id].unit if ing.id in recipe else ing.unit) == u }}>{{ l }}</option>{% endfor %}</select></div>{% endfor %}
+        <button class="btn btn-sm">Enregistrer la recette</button></form></div>{% endif %}
+    {% if changes %}<details class="card card-body inline"><summary>Historique des modifications</summary><ul class="small">{% for c in changes %}<li>{{ c.created_at | dt }} · {{ c.field }} : {{ c.before }} → {{ c.after }}</li>{% endfor %}</ul></details>{% endif %}
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

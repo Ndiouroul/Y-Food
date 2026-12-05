@@ -1,0 +1,12 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge, empty %}
+{% block title %}Qualification{% endblock %}
+{% block main %}
+{% call page_head('Qualification alimentaire', 'Seuls les comptes qualifiés publient et reçoivent des commandes') %}{% endcall %}
+{% if rows %}<div class="board">{% for a in rows %}<div class="ticket"><div class="row between"><h3>{{ a.name }}</h3>{{ badge(a.qualification_status) }}</div>
+  <dl class="kv small"><dt>Catégorie</dt><dd>{{ classes[a.seller_class] }}</dd><dt>Activités</dt><dd>{% for c in a.activity_codes %}{{ activities[c].name if c in activities else c }}{{ ', ' if not loop.last }}{% endfor %}</dd><dt>NINEA / RCCM</dt><dd>{{ a.legal_id or '—' }}</dd><dt>Titulaire</dt><dd>{{ a.owner.email }}</dd><dt>Créé le</dt><dd>{{ a.created_at | dt }}</dd></dl>
+  <form class="form" method="post">{{ csrf() }}<input type="hidden" name="account_id" value="{{ a.id }}"><input name="note" placeholder="Note (obligatoire en cas de refus)">
+    <div class="row"><button class="btn btn-sm btn-success" name="decision" value="qualified">Qualifier</button><button class="btn btn-sm btn-outline" name="decision" value="review">À examiner</button><button class="btn btn-sm btn-danger" name="decision" value="rejected">Refuser</button></div></form></div>{% endfor %}</div>
+{% else %}{{ empty('fa-id-badge', 'Aucun compte en attente.') }}{% endif %}
+<div class="card" style="margin-top:1rem"><div class="card-head"><h3>Comptes récents</h3></div><div class="table-wrap"><table class="table"><tbody>{% for a in recent %}<tr><td>{{ a.name }}</td><td>{{ classes[a.seller_class] }}</td><td>{{ badge(a.qualification_status) }}</td><td class="small muted">{{ a.qualification_note }}</td></tr>{% endfor %}</tbody></table></div></div>
+{% endblock %}

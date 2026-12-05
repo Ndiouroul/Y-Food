@@ -1,0 +1,10 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge %}
+{% block title %}Avis{% endblock %}
+{% block main %}
+{% call page_head('Modération des avis') %}{% endcall %}
+<div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Note</th><th>Commentaire</th><th>État</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr><td class="small">{{ r.created_at | dt }}</td><td>{{ r.score }}/5{% if r.delivery_score %} <small class="muted">· livraison {{ r.delivery_score }}/5 (Y-Transit)</small>{% endif %}</td><td>{{ r.comment }}{% if r.moderation_note %}<div class="small muted">Modération : {{ r.moderation_note }}</div>{% endif %}</td><td>{{ badge(r.status) }}</td>
+  <td><form class="row" method="post">{{ csrf() }}<input type="hidden" name="rating_id" value="{{ r.id }}"><input name="note" placeholder="Motif" required minlength="3"><button class="btn btn-sm btn-outline" name="status" value="{{ 'published' if r.status == 'hidden' else 'hidden' }}">{{ 'Republier' if r.status == 'hidden' else 'Masquer' }}</button></form></td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

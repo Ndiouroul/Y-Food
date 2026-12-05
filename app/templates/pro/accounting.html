@@ -1,0 +1,13 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import page_head, badge %}
+{% from "partials/accounting.html" import period_form, overview, journal_table with context %}
+{% block title %}Comptabilité{% endblock %}
+{% block main %}
+{% call page_head('Comptabilité de ' ~ est.name, 'Partie double, journal chaîné, corrections par contre-passation') %}{% endcall %}
+{{ period_form(params) }}
+{{ overview(data) }}
+<div style="margin-top:1rem">{{ journal_table(journal.entries) }}</div>
+<div class="card" style="margin-top:1rem"><div class="card-head"><h3>Paiements reçus</h3></div><div class="table-wrap"><table class="table"><tbody>
+  {% for p in payments_list %}<tr><td class="mono">{{ p.reference }}</td><td>{{ p.method }}</td><td>{{ p.amount | fcfa }}{% if p.refunded_amount %} <small class="muted">(remb. {{ p.refunded_amount | fcfa }})</small>{% endif %}</td><td>{{ badge(p.status) }}</td><td class="small muted">{{ p.created_at | dt }}</td></tr>
+  {% else %}<tr><td class="muted">Aucun paiement.</td></tr>{% endfor %}</tbody></table></div></div>
+{% endblock %}

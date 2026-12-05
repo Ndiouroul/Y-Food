@@ -1,0 +1,9 @@
+global:
+  scrape_interval: 30s
+scrape_configs:
+  - job_name: yfood
+    metrics_path: /api/v1/metrics
+    authorization:
+      credentials_file: /etc/prometheus/token   # jeton YFOOD_SERVICE_TOKEN (fichier monté à part, jamais versionné)
+    static_configs:
+      - targets: ["web:8000"]

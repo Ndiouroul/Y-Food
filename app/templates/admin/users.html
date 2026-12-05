@@ -1,0 +1,8 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge %}
+{% block title %}Comptes{% endblock %}
+{% block main %}
+{% call page_head('Comptes utilisateurs') %}<form method="get" class="row"><input name="q" value="{{ q }}" placeholder="Email ou pseudonyme"><button class="btn btn-sm">OK</button></form>{% endcall %}
+<div class="card"><div class="table-wrap"><table class="table"><tbody>{% for u in rows %}<tr><td><strong>{{ u.display_name }}</strong><div class="small muted">{{ u.email }} · {{ u.created_at | dt('%d/%m/%Y') }}</div></td><td>{{ badge(u.state) }}{% if u.state_reason %}<div class="small muted">{{ u.state_reason }}</div>{% endif %}</td>
+  <td>{% if u.id != current_user.id %}<form class="row" method="post">{{ csrf() }}<input type="hidden" name="user_id" value="{{ u.id }}"><input type="hidden" name="q" value="{{ q }}"><select name="state"><option value="active">Actif</option><option value="suspended">Suspendu</option><option value="disabled">Désactivé</option></select><input name="reason" placeholder="Motif" required minlength="5"><button class="btn btn-sm btn-outline">Appliquer</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div></div>
+{% endblock %}

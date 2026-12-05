@@ -1,0 +1,18 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head %}
+{% block title %}Sécurité{% endblock %}
+{% block main %}
+{% call page_head('Sécurité du compte', 'Mot de passe et appareils connectés') %}{% endcall %}
+<div class="grid g2">
+  <div class="card"><div class="card-head"><h3>Changer de mot de passe</h3></div><div class="card-body">
+    <form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="password">
+      <div class="field"><label>Mot de passe actuel</label><input type="password" name="current" required autocomplete="current-password"></div>
+      <div class="field"><label>Nouveau mot de passe</label><input type="password" name="password" minlength="8" required autocomplete="new-password"></div>
+      <div class="field"><label>Confirmation</label><input type="password" name="password2" minlength="8" required autocomplete="new-password"></div>
+      <button class="btn">Enregistrer</button></form></div></div>
+  <div class="card"><div class="card-head"><h3>Appareils connectés</h3></div><div class="table-wrap"><table class="table"><tbody>
+    {% for s in sessions %}<tr><td><strong>{{ s.user_agent[:60] or 'Appareil' }}</strong><div class="small muted">{{ s.ip }} · depuis le {{ s.created_at | dt }} · vu le {{ s.last_seen_at | dt }}</div></td>
+      <td class="right">{% if s.id == current_sid %}<span class="badge green">Cet appareil</span>{% else %}<form method="post">{{ csrf() }}<input type="hidden" name="action" value="revoke"><input type="hidden" name="session_id" value="{{ s.id }}"><button class="btn btn-sm btn-outline">Déconnecter</button></form>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div></div>
+</div>
+{% endblock %}

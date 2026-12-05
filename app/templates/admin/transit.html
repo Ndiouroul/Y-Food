@@ -1,0 +1,9 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import page_head, badge %}
+{% block title %}Missions Y-Transit{% endblock %}
+{% block main %}
+{% call page_head('Missions Y-Transit', 'Raccordement : ' ~ ('actif' if configured else 'non configuré')) %}<form method="get"><select name="statut" data-autosubmit><option value="">Toutes</option>{% for k, v in labels.items() %}<option value="{{ k }}" {{ 'selected' if k == status }}>{{ v }}</option>{% endfor %}</select></form>{% endcall %}
+<div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Mission</th><th>Commande</th><th>État</th><th>Tentatives</th><th>Dernière erreur</th><th>Mise à jour</th></tr></thead><tbody>
+{% for m in missions %}<tr><td class="mono small">{{ m.external_number or m.id }}</td><td><a href="{{ url_for('admin.order_page', order_id=m.order_id) }}">voir</a></td><td>{{ badge(m.status) }}</td><td>{{ m.attempts }}</td><td class="small">{{ m.last_error }}</td><td class="small muted">{{ m.last_status_at | dt if m.last_status_at else m.created_at | dt }}</td></tr>{% else %}<tr><td colspan="6" class="muted">Aucune mission.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

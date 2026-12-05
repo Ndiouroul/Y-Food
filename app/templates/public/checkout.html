@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "partials/macros.html" import csrf %}
+{% block title %}Commander · {{ est.name }}{% endblock %}
+{% block content %}
+{% set f = form %}
+<div class="container" style="margin:1.5rem auto 3rem">
+  <a class="small muted" href="{{ url_for('public.cart', slug=est.slug) }}"><i class="fa-solid fa-arrow-left"></i> Panier</a>
+  <h1 style="margin-top:.6rem">Finaliser ma commande</h1>
+  <div class="est-layout" style="margin-top:0">
+    <form class="card card-body form" method="post">{{ csrf() }}
+      <input type="hidden" name="idem" value="{{ idem }}">
+      {% if quote %}<input type="hidden" name="quoted_fee" value="{{ priced.delivery_fee }}">{% endif %}
+      <h3>1 · Mode de réception</h3>
+      <div class="grid g3">{% for k, v in modes.items() %}{% if (k == 'dine_in' and est.dine_in) or (k == 'pickup' and est.pickup) or (k == 'delivery' and est.delivery and transit_ok) %}
+        <label class="opt"><input type="radio" name="mode" value="{{ k }}" required {{ 'checked' if f.get('mode') == k or (not f.get('mode') and loop.first) }}> {{ v }}</label>{% endif %}{% endfor %}</div>
+      <div class="grid g2">
+        <div class="field"><label for="table_label">Table ou nom (sur place)</label><input id="table_label" name="table_label" value="{{ f.get('table_label', '') }}" maxlength="30"></div>
+      </div>
+      <details class="inline" {{ 'open' if f.get('mode') == 'delivery' }}><summary><i class="fa-solid fa-motorcycle"></i> Adresse de livraison (Y-Transit)</summary>
+        <div class="grid g2">
+          <div class="field" style="grid-column:1/-1"><label for="address">Adresse</label><input id="address" name="address" value="{{ f.get('address', '') }}" maxlength="240" placeholder="Rue, quartier, repère"></div>
+          <div class="field"><label for="commune_code">Code commune</label><input id="commune_code" name="commune_code" value="{{ f.get('commune_code', '') }}" placeholder="DKR-PLT"></div>
+          <div class="field"><label>Position</label><div class="row"><input name="lat" value="{{ f.get('lat', '') }}" placeholder="Latitude" style="width:48%"><input name="lng" value="{{ f.get('lng', '') }}" placeholder="Longitude" style="width:48%"></div><button type="button" class="link-btn small" data-geo-fill><i class="fa-solid fa-location-crosshairs"></i> Utiliser ma position</button></div>
+          <div class="field"><label for="recipient_name">Destinataire</label><input id="recipient_name" name="recipient_name" value="{{ f.get('recipient_name', '') }}"></div>
+          <div class="field"><label for="recipient_phone">Téléphone du destinataire</label><input id="recipient_phone" name="recipient_phone" value="{{ f.get('recipient_phone', '') }}" inputmode="tel"></div>
+          <div class="field" style="grid-column:1/-1"><label for="instructions">Instructions au livreur</label><input id="instructions" name="instructions" value="{{ f.get('instructions', '') }}" maxlength="300"></div>
+        </div>
+        {% if quote %}<div class="notice">Frais Y-Transit : <strong>{{ priced.delivery_fee | fcfa }}</strong>{% if quote.distance_km %} · {{ quote.distance_km }} km{% endif %}{% if quote.duration_min %} · ≈ {{ quote.duration_min }} min{% endif %}</div>
+        {% else %}<button class="btn btn-outline btn-sm" name="step" value="estimate" formnovalidate><i class="fa-solid fa-calculator"></i> Calculer les frais de livraison</button>{% endif %}
+      </details>
+      <h3 style="margin-top:1rem">2 · Vos coordonnées</h3>
+      <div class="grid g2">
+        <div class="field"><label for="customer_name">Nom</label><input id="customer_name" name="customer_name" required value="{{ f.get('customer_name') or (current_user.display_name if current_user else '') }}"></div>
+        <div class="field"><label for="customer_phone">Téléphone</label><input id="customer_phone" name="customer_phone" required inputmode="tel" value="{{ f.get('customer_phone') or (current_user.phone if current_user else '') }}"></div>
+        <div class="field"><label for="customer_email">Email (suivi, facultatif)</label><input id="customer_email" type="email" name="customer_email" value="{{ f.get('customer_email') or (current_user.email if current_user else '') }}"></div>
+        <div class="field"><label for="notes">Remarque</label><input id="notes" name="notes" maxlength="500" value="{{ f.get('notes', '') }}"></div>
+      </div>
+      <h3 style="margin-top:1rem">3 · Paiement</h3>
+      <div class="grid g2">{% for m in rules.payment_modes %}<label class="opt"><input type="radio" name="payment_mode" value="{{ m }}" required {{ 'checked' if f.get('payment_mode') == m or (not f.get('payment_mode') and loop.first) }}> {{ {'online': 'Paiement mobile (avant préparation)', 'at_counter': 'À la caisse', 'on_pickup': 'Au retrait', 'on_delivery': 'À la livraison'}[m] }}</label>{% endfor %}</div>
+      {% if 'online' in rules.payment_modes %}<div class="field"><label for="method">Opérateur (paiement mobile)</label><select id="method" name="method">{% if est.wave_number %}<option value="wave">Wave</option>{% endif %}{% if est.orange_money_number %}<option value="orange_money">Orange Money</option>{% endif %}</select></div>{% endif %}
+      <p class="small muted">Le mode de paiement doit être compatible avec le mode de réception (ex. à la livraison uniquement pour une livraison). Le paiement n'est jamais considéré comme reçu sur simple déclaration.</p>
+      <button class="btn btn-lg btn-block"><i class="fa-solid fa-check"></i> Envoyer ma commande</button>
+    </form>
+    <aside class="card card-body sticky">
+      <h3>Récapitulatif</h3>
+      {% for l in priced.lines %}<div class="row between small"><span><span class="qty-pill">{{ l.quantity | qty }}</span> {{ l.name }}</span><strong>{{ l.line_total | fcfa }}</strong></div>{% endfor %}
+      <hr style="border:0;border-top:1px solid var(--line);margin:.8rem 0">
+      <dl class="kv"><dt>Produits</dt><dd class="right">{{ priced.subtotal | fcfa }}</dd>
+        {% if priced.service_fee %}<dt>Frais de service</dt><dd class="right">{{ priced.service_fee | fcfa }}</dd>{% endif %}
+        {% if priced.delivery_fee %}<dt>Livraison Y-Transit</dt><dd class="right">{{ priced.delivery_fee | fcfa }}</dd>{% endif %}
+        <dt><strong>Total</strong></dt><dd class="right"><strong>{{ priced.total | fcfa }}</strong></dd></dl>
+    </aside>
+  </div>
+</div>
+{% endblock %}

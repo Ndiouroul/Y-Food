@@ -1,0 +1,31 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge %}
+{% block title %}{{ so.number }}{% endblock %}
+{% block main %}
+{% call page_head(so.number, ('Achat auprès de ' if side == 'buyer' else 'Vente à ') ~ other.name, url_for('pro.supply_list', est_id=est.id)) %}{{ badge(so.status) }}{% if so.paid %}{{ badge('paid') }}{% endif %}{% endcall %}
+<div class="grid g2" style="align-items:start">
+  <div class="stack">
+    <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Denrée</th><th class="right">Qté</th><th class="right">Prix</th><th class="right">Total</th></tr></thead><tbody>
+      {% for l in so.lines %}<tr><td>{{ l.name }} <small class="muted">{{ l.unit }}</small></td><td class="right">{{ l.quantity }}</td><td class="right">{{ l.unit_price | fcfa }}</td><td class="right">{{ l.total | fcfa }}</td></tr>{% endfor %}
+      <tr><td colspan="3"><strong>Total</strong></td><td class="right"><strong>{{ so.total | fcfa }}</strong></td></tr></tbody></table></div></div>
+    {% if so.terms.text %}<div class="notice small">Conditions acceptées le {{ so.terms.accepted_at }} par {{ so.terms.accepted_by }} : {{ so.terms.text }}</div>{% endif %}
+    {% if so.reject_reason %}<div class="notice danger">Refus : {{ so.reject_reason }}</div>{% endif %}
+    <div class="card card-body"><h3>Actions</h3>
+      {% if side == 'supplier' and so.status == 'requested' %}<form method="post" class="row">{{ csrf() }}<button class="btn btn-sm btn-success" name="action" value="accept">Accepter</button></form>
+        <form method="post" class="row" style="margin-top:.4rem">{{ csrf() }}<input type="hidden" name="action" value="reject"><input name="reason" placeholder="Motif du refus" required class="grow"><button class="btn btn-sm btn-outline">Refuser</button></form>{% endif %}
+      {% if side == 'supplier' and so.status == 'accepted' %}<form method="post">{{ csrf() }}<button class="btn btn-sm" name="action" value="ship">Marquer comme expédiée</button></form>{% endif %}
+      {% if side == 'buyer' and so.status in ('accepted', 'shipped') %}<form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="receive"><p class="small muted">Réception : vente constatée chez le fournisseur, achat chez vous. Entrée en stock facultative :</p>
+        {% for l in so.lines %}<div class="row"><span class="grow small">{{ l.name }} ({{ l.quantity }} {{ l.unit }})</span><select name="map_{{ l.item_id }}"><option value="">Pas d'entrée en stock</option>{% for i in ingredients %}<option value="{{ i.id }}">{{ i.name }}</option>{% endfor %}</select><select name="unit_{{ l.item_id }}"><option value="">unité de l'ingrédient</option>{% for k, v in units.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>{% endfor %}
+        <button class="btn btn-sm btn-success">Confirmer la réception</button></form>{% endif %}
+      {% if side == 'buyer' and so.status == 'received' and not so.payment_sent_at %}<form class="row" method="post">{{ csrf() }}<input type="hidden" name="action" value="declare_payment"><select name="method"><option value="bank">Virement</option><option value="wave">Wave</option><option value="orange_money">Orange Money</option><option value="cash">Espèces</option></select><input name="reference" placeholder="Référence" required><button class="btn btn-sm">Déclarer le règlement</button></form>{% endif %}
+      {% if so.payment_sent_at %}<p class="small">Règlement déclaré le {{ so.payment_sent_at | dt }} ({{ so.payment_method }}, réf. {{ so.payment_reference }}).</p>{% endif %}
+      {% if side == 'supplier' and so.payment_sent_at and not so.paid %}<form method="post">{{ csrf() }}<button class="btn btn-sm btn-success" name="action" value="confirm_payment">Confirmer la réception du règlement</button></form>{% endif %}
+      {% if so.status in ('requested', 'accepted') %}<details class="inline" style="margin-top:.5rem"><summary class="small">Annuler</summary><form class="row" method="post">{{ csrf() }}<input type="hidden" name="action" value="cancel"><input name="reason" placeholder="Motif" required class="grow"><button class="btn btn-sm btn-outline">Annuler</button></form></details>{% endif %}
+    </div>
+  </div>
+  <div class="card"><div class="card-head"><h3>Échanges</h3></div><div class="card-body stack">
+    {% for m in messages %}<div class="{{ 'notice' if m.side == 'system' else 'card card-body' }}" style="{{ 'margin-left:2rem' if m.side == side }}"><div class="small muted">{{ {'buyer': 'Acheteur', 'supplier': 'Fournisseur', 'system': 'Suivi'}[m.side] }} · {{ m.created_at | dt }}</div>{{ m.body }}</div>{% endfor %}
+    <form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="message"><textarea name="body" rows="2" required></textarea><button class="btn btn-sm">Envoyer</button></form>
+  </div></div>
+</div>
+{% endblock %}

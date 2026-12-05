@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "partials/macros.html" import csrf, empty %}
+{% block title %}Panier · {{ est.name }}{% endblock %}
+{% block content %}
+<div class="narrow" style="margin:1.5rem auto 3rem;width:min(760px,100% - 2.5rem)">
+  <a class="small muted" href="{{ url_for('public.establishment', slug=est.slug) }}"><i class="fa-solid fa-arrow-left"></i> Continuer mes achats</a>
+  <h1 style="margin-top:.6rem">Mon panier · {{ est.name }}</h1>
+  {% for p in problems %}<div class="notice warn" style="margin-bottom:.5rem">{{ p }} — ligne retirée.</div>{% endfor %}
+  {% if priced %}
+  <div class="card"><div class="table-wrap"><table class="table"><tbody>
+    {% for l in priced.lines %}<tr>
+      <td><strong>{{ l.name }}</strong>{% if l.options %}<div class="small muted">{% for o in l.options %}{{ o.option }}{{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}{% if l.notes %}<div class="small muted">« {{ l.notes }} »</div>{% endif %}<div class="small muted">{{ l.unit_price | fcfa }}{% if l.unit_label %} / {{ l.unit_label }}{% endif %}</div></td>
+      <td style="width:140px"><form method="post" class="row" style="gap:.3rem">{{ csrf() }}<input type="hidden" name="action" value="update"><input type="hidden" name="index" value="{{ loop.index0 }}"><input name="quantity" value="{{ l.quantity | qty }}" inputmode="decimal" style="width:70px" data-autosubmit></form></td>
+      <td class="right nowrap"><strong>{{ l.line_total | fcfa }}</strong></td>
+      <td class="right"><form method="post">{{ csrf() }}<input type="hidden" name="action" value="remove"><input type="hidden" name="index" value="{{ loop.index0 }}"><button class="icon-btn" title="Retirer"><i class="fa-solid fa-trash"></i></button></form></td>
+    </tr>{% endfor %}
+  </tbody></table></div>
+  <div class="card-foot">
+    <dl class="kv" style="margin-left:auto"><dt>Sous-total</dt><dd class="right">{{ priced.subtotal | fcfa }}</dd>
+      {% if priced.service_fee %}<dt>Frais de service</dt><dd class="right">{{ priced.service_fee | fcfa }}</dd>{% endif %}</dl>
+    {% if priced.subtotal < priced.min_order %}<div class="notice warn" style="margin-top:.6rem">Minimum de commande : {{ priced.min_order | fcfa }}.</div>{% endif %}
+  </div></div>
+  <div class="row between" style="margin-top:1rem">
+    <form method="post">{{ csrf() }}<input type="hidden" name="action" value="clear"><button class="btn btn-ghost">Vider le panier</button></form>
+    {% if can_order[0] %}<a class="btn btn-lg" href="{{ url_for('public.checkout', slug=est.slug) }}">Commander <i class="fa-solid fa-arrow-right"></i></a>
+    {% else %}<span class="notice warn">Commandes indisponibles : {{ can_order[1] }}</span>{% endif %}
+  </div>
+  <p class="small muted" style="margin-top:.8rem">Les frais de livraison éventuels sont calculés par Y-Transit à l'étape suivante. L'établissement confirme ensuite les disponibilités.</p>
+  {% else %}{{ empty('fa-basket-shopping', 'Votre panier est vide.', url_for('public.establishment', slug=est.slug), 'Voir la carte') }}{% endif %}
+</div>
+{% endblock %}

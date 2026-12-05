@@ -1,0 +1,11 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, empty %}
+{% block title %}Notifications{% endblock %}
+{% block main %}
+{% call page_head('Notifications') %}<form method="post">{{ csrf() }}<button class="btn btn-outline btn-sm">Tout marquer comme lu</button></form>{% endcall %}
+{% if rows %}<div class="card"><ul class="timeline" style="padding:0 1rem">{% for n in rows %}
+  <li><i class="fa-solid fa-circle" style="color:{{ 'var(--blue-500)' if not n.read_at else 'var(--line)' }};font-size:.55rem;margin-top:.45rem"></i>
+    <div class="grow"><strong>{% if n.link and n.link.startswith('/') %}<a href="{{ n.link }}">{{ n.title }}</a>{% else %}{{ n.title }}{% endif %}</strong>
+      {% if n.body %}<div class="small">{{ n.body }}</div>{% endif %}<div class="small muted">{{ n.created_at | dt }}</div></div></li>{% endfor %}</ul></div>
+{% else %}{{ empty('fa-bell', 'Aucune notification.') }}{% endif %}
+{% endblock %}

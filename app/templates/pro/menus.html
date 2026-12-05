@@ -1,0 +1,17 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge, empty %}
+{% block title %}Menus du jour{% endblock %}
+{% block main %}
+{% call page_head('Menus du jour', plan.max_daily_menus ~ ' menu(s) publiés simultanément · ' ~ plan.max_menu_entries ~ ' plats par menu (package ' ~ plan.name ~ ')') %}{% endcall %}
+<div class="grid g2" style="align-items:start">
+  <div class="card">{% if menus %}<div class="table-wrap"><table class="table"><tbody>{% for m in menus %}<tr><td><a href="{{ url_for('pro.menu_edit', est_id=est.id, menu_id=m.id) }}"><strong>{{ m.title }}</strong></a><div class="small muted">{{ m.start_date.strftime('%d/%m') }} → {{ m.end_date.strftime('%d/%m/%Y') }} · {{ m.entries | length }} plat(s)</div></td><td>{{ badge(m.status) }}</td></tr>{% endfor %}</tbody></table></div>
+    {% else %}{{ empty('fa-calendar-day', 'Aucun menu du jour.') }}{% endif %}</div>
+  <form class="card card-body form" method="post">{{ csrf() }}<h3>Nouveau menu</h3>
+    <div class="field"><label>Titre</label><input name="title" value="Menu du jour"></div>
+    <div class="grid g2"><div class="field"><label>Du</label><input type="date" name="start_date" required></div><div class="field"><label>Au</label><input type="date" name="end_date"></div>
+      <div class="field"><label>Service de</label><input type="time" name="available_from"></div><div class="field"><label>à</label><input type="time" name="available_until"></div></div>
+    <div class="field"><label>Publication programmée (facultatif)</label><input type="datetime-local" name="publish_at"></div>
+    <div class="field"><label>Note</label><input name="note" maxlength="255"></div>
+    <button class="btn">Créer et choisir les plats</button></form>
+</div>
+{% endblock %}

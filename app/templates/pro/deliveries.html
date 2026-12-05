@@ -1,0 +1,23 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import page_head, empty, badge, ostatus %}
+{% from "pro/_macros.html" import act, reason_form %}
+{% block title %}Livraisons{% endblock %}
+{% block main %}
+<div data-refresh="30">
+{% call page_head('Livraisons Y-Transit', 'Missions transmises, remises au livreur, réconciliation') %}{% endcall %}
+{% if not configured %}<div class="notice warn">La plateforme n'est pas raccordée à Y-Transit : la livraison n'est pas proposée aux clients.</div>{% endif %}
+<form class="row" method="get" style="margin:1rem 0"><select name="statut" data-autosubmit><option value="">Toutes les missions</option>{% for k, v in mission_labels.items() %}<option value="{{ k }}" {{ 'selected' if k == status }}>{{ v }}</option>{% endfor %}</select></form>
+{% if missions %}<div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Commande</th><th>Mission</th><th>Livreur</th><th>Code de collecte</th><th>État</th><th></th></tr></thead><tbody>
+{% for m in missions %}{% set o = by_order[m.order_id] %}<tr>
+  <td><a href="{{ url_for('pro.order_detail', est_id=est.id, order_id=o.id) }}"><strong>{{ o.number }}</strong></a><div>{{ ostatus(o.status, labels) }}</div></td>
+  <td class="small">{{ m.external_number or '—' }}{% if m.last_error %}<div style="color:var(--red)">{{ m.last_error }}</div>{% endif %}<div class="muted">{{ m.attempts }} tentative(s){% if m.cod_amount %} · à collecter {{ m.cod_amount | fcfa }}{% endif %}</div></td>
+  <td class="small">{{ m.courier.display_name if m.courier and m.courier.display_name else '—' }}</td>
+  <td>{% if m.pickup_code %}<span class="big-code" style="font-size:1.1rem">{{ m.pickup_code }}</span><div class="small muted">à saisir par le livreur</div>{% else %}—{% endif %}</td>
+  <td>{{ badge(m.status) }}<div class="small muted">{{ mission_labels.get(m.status, m.status) }}</div></td>
+  <td class="right">{% if o.status in ('handoff_to_transit', 'delivering') %}{{ act(o, est, 'transit_handoff', 'Remis au livreur', 'livraisons', 'btn btn-sm btn-outline') }}{% endif %}
+    {% if m.status not in ('delivered', 'cancelled') %}{{ act(o, est, 'reconcile', 'Resynchroniser', 'livraisons', 'btn btn-sm btn-ghost') }}{% endif %}</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% else %}{{ empty('fa-motorcycle', 'Aucune mission.') }}{% endif %}
+<p class="small muted">Y-Food ne choisit jamais le livreur. Une commande n'est « livrée » que sur confirmation authentifiée de Y-Transit.</p>
+</div>
+{% endblock %}

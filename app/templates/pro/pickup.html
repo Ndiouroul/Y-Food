@@ -1,0 +1,14 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import page_head, empty, badge %}
+{% from "pro/_macros.html" import ticket_head, lines, act, collect_form %}
+{% block title %}Retrait{% endblock %}
+{% block main %}
+<div data-refresh="20">
+{% call page_head('Retrait', 'Commandes prêtes à remettre aux clients') %}{% endcall %}
+{% if todo %}<div class="board">{% for o in todo %}<div class="ticket mode-pickup">{{ ticket_head(o, labels, est) }}{{ lines(o) }}
+  <div class="row between"><strong>{{ o.total | fcfa }}</strong>{{ badge(o.payment_status) }}</div>
+  {% if o.payment_status == 'paid' %}{{ act(o, est, 'hand_pickup', 'Remise au client', 'retrait', 'btn btn-sm btn-success') }}
+  {% elif 'payments.collect' in perms %}{{ collect_form(o, est, 'retrait') }}{% else %}<div class="notice warn small">À encaisser avant la remise.</div>{% endif %}</div>{% endfor %}</div>
+{% else %}{{ empty('fa-bag-shopping', 'Aucune commande en attente de retrait.') }}{% endif %}
+</div>
+{% endblock %}

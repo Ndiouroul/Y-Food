@@ -1,0 +1,23 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge, empty %}
+{% block title %}Carte{% endblock %}
+{% block main %}
+{% call page_head('Carte & disponibilités', usage['items'] ~ ' / ' ~ plan.max_items ~ ' fiches publiées (package ' ~ plan.name ~ ')') %}
+  {% if 'catalog.manage' in perms %}<a class="btn" href="{{ url_for('pro.item_edit', est_id=est.id) }}"><i class="fa-solid fa-plus"></i> Nouvel article</a>{% endif %}{% endcall %}
+{% if items %}<div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Article</th><th>Prix</th><th>Validation</th><th>Disponibilité</th></tr></thead><tbody>
+{% for it in items %}<tr>
+  <td>{% if 'catalog.manage' in perms %}<a href="{{ url_for('pro.item_edit', est_id=est.id, item_id=it.id) }}"><strong>{{ it.name }}</strong></a>{% else %}<strong>{{ it.name }}</strong>{% endif %}
+    <div class="small muted">{{ kinds.get(it.kind) }}{% if not it.in_catalog %} · menu du jour uniquement{% endif %}{% if it.capacity_hidden %} · <span style="color:var(--red)">masqué (capacité du package)</span>{% endif %} · v{{ it.version }}{% if it.validated_version and it.validated_version != it.version %} (publiée : v{{ it.validated_version }}){% endif %}</div></td>
+  <td class="nowrap">{{ it.price | fcfa }}</td>
+  <td>{{ badge(it.validation_status) }}</td>
+  <td><form class="row" method="post" style="gap:.3rem">{{ csrf() }}<input type="hidden" name="action" value="availability"><input type="hidden" name="item_id" value="{{ it.id }}">
+    <select name="availability">{% for k, v in availability.items() %}<option value="{{ k }}" {{ 'selected' if k == it.availability }}>{{ v }}</option>{% endfor %}</select>
+    <input name="quantity" value="{{ it.quantity_available | qty if it.quantity_available is not none else '' }}" placeholder="Qté" style="width:70px"><button class="btn btn-sm btn-outline">OK</button></form></td>
+</tr>{% endfor %}</tbody></table></div></div>
+{% else %}{{ empty('fa-utensils', 'Aucun article. Créez votre première fiche.') }}{% endif %}
+{% if 'catalog.manage' in perms %}
+<div class="card" style="margin-top:1rem"><div class="card-head"><h3>Rubriques de la carte</h3></div><div class="card-body">
+  {% for s in sections %}<form class="row" method="post" style="margin-bottom:.4rem">{{ csrf() }}<input type="hidden" name="action" value="section"><input type="hidden" name="section_id" value="{{ s.id }}"><input name="name" value="{{ s.name }}" class="grow"><input name="position" value="{{ s.position }}" style="width:70px"><select name="active"><option value="1">Active</option><option value="0" {{ 'selected' if not s.active }}>Masquée</option></select><button class="btn btn-sm btn-outline">Enregistrer</button></form>{% endfor %}
+  <form class="row" method="post">{{ csrf() }}<input type="hidden" name="action" value="section"><input name="name" placeholder="Nouvelle rubrique (Entrées, Plats…)" class="grow" required><input name="position" value="{{ sections | length + 1 }}" style="width:70px"><button class="btn btn-sm">Ajouter</button></form>
+</div></div>{% endif %}
+{% endblock %}

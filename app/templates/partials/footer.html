@@ -1,0 +1,15 @@
+<footer class="footer">
+  <div class="container">
+    <div>
+      <a class="brand" href="{{ url_for('public.home') }}" style="color:#fff">
+        <img src="{{ url_for('static', filename='img/logo-y.svg') }}" alt=""><span>Y-Food</span>
+      </a>
+      <p style="margin-top:1rem;max-width:380px">Restaurants, commerces et fournisseurs alimentaires : cartes validées, disponibilités confirmées par l'établissement, livraison assurée par Y-Transit.</p>
+      <p class="small">Un projet de l'écosystème <strong style="color:#fff">Cons</strong>.</p>
+    </div>
+    <div><h4>Clients</h4><ul><li>Sur place, à emporter, livraison</li><li>Suivi de commande en direct</li><li>Paiement Wave et Orange Money</li></ul></div>
+    <div><h4>Professionnels</h4><ul><li>Caisse, cuisine, service</li><li>Stocks et approvisionnement</li><li>Comptabilité par établissement</li></ul></div>
+    <div><h4>Accès</h4><ul><li><a href="{{ url_for('auth.login') }}">Connexion</a></li><li><a href="{{ url_for('auth.signup') }}">Créer un compte</a></li><li><a href="{{ url_for('auth.signup', pro=1) }}">Vendre sur Y-Food</a></li></ul></div>
+  </div>
+  <div class="legal">© {{ now.year }} Y-Food — Cons. Les informations alimentaires sont déclarées par les établissements et contrôlées avant publication.</div>
+</footer>

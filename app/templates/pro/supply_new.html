@@ -1,0 +1,18 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, empty %}
+{% block title %}Commander chez {{ sup.name }}{% endblock %}
+{% block main %}
+{% call page_head('Commande à ' ~ sup.name, 'Vendeur réel : ' ~ sup.name ~ ' (' ~ sup.account.name ~ ')', url_for('pro.supply_list', est_id=est.id)) %}{% endcall %}
+{% if offer %}
+<form class="card form" method="post">{{ csrf() }}<div class="table-wrap"><table class="table"><thead><tr><th>Denrée</th><th>Unité</th><th class="right">Prix</th><th>Minimum</th><th>Tarifs par volume</th><th>Quantité</th></tr></thead><tbody>
+  {% for it in offer %}<tr><td><strong>{{ it.public.name }}</strong>{% if it.public.origin %}<div class="small muted">Origine déclarée : {{ it.public.origin }}</div>{% endif %}{% if it.quantity_available is not none %}<div class="small muted">{{ it.quantity_available | qty }} disponibles</div>{% endif %}</td>
+    <td>{{ it.public.unit_label }}</td><td class="right">{{ unit_price(it) | fcfa }}</td><td>{{ it.min_order_qty | qty if it.min_order_qty else '—' }}</td>
+    <td class="small">{% for v in it.volume_prices %}≥ {{ v.min_qty }} : {{ v.price | fcfa }}{{ ' · ' if not loop.last }}{% endfor %}</td><td><input name="qty_{{ it.id }}" style="width:90px" inputmode="decimal"></td></tr>{% endfor %}
+</tbody></table></div>
+<div class="card-body">
+  {% if rules.supply_min_total and rules.supply_min_total != '0' %}<p class="small">Montant minimum : {{ rules.supply_min_total | fcfa }}</p>{% endif %}
+  {% if rules.supply_terms %}<div class="notice"><strong>Conditions du fournisseur :</strong> {{ rules.supply_terms }}</div><label class="opt" style="margin-top:.6rem"><input type="checkbox" name="accept_terms" value="1" required> J'accepte ces conditions (elles seront figées dans la commande)</label>{% endif %}
+  <div class="field"><label>Message</label><textarea name="message" rows="2"></textarea></div>
+  <button class="btn">Envoyer la demande</button></div></form>
+{% else %}{{ empty('fa-box-open', 'Aucune denrée proposée pour le moment.') }}{% endif %}
+{% endblock %}

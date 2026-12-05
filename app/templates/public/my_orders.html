@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% from "partials/macros.html" import ostatus, empty %}
+{% block title %}Mes commandes{% endblock %}
+{% block content %}
+<div class="container" style="margin:1.5rem auto 3rem">
+  <h1>Mes commandes</h1>
+  {% if orders %}
+  <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Commande</th><th>Établissement</th><th>Date</th><th>Total</th><th>État</th></tr></thead><tbody>
+    {% for o in orders %}<tr><td><a href="{{ url_for('public.track', number=o.number) }}"><strong>{{ o.number }}</strong></a></td><td>{{ o.establishment.name }}</td><td>{{ o.created_at | dt }}</td><td>{{ o.total | fcfa }}</td><td>{{ ostatus(o.status, labels) }}</td></tr>{% endfor %}
+  </tbody></table></div></div>
+  {% else %}{{ empty('fa-receipt', 'Aucune commande pour le moment.', url_for('public.home'), 'Explorer') }}{% endif %}
+  {% if favorites %}<h2 style="margin-top:2rem">Mes favoris</h2>
+  <div class="est-grid">{% for e in favorites %}<a class="est-card" href="{{ url_for('public.establishment', slug=e.slug) }}" style="--c:{{ e.accent }}"><div class="est-cover" style="height:70px"></div><div class="est-body" style="padding-top:1rem"><strong>{{ e.name }}</strong></div></a>{% endfor %}</div>{% endif %}
+</div>
+{% endblock %}

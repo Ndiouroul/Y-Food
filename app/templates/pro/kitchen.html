@@ -1,0 +1,20 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import page_head, empty, badge %}
+{% from "pro/_macros.html" import ticket_head, lines, act, reason_form %}
+{% block title %}Cuisine{% endblock %}
+{% block main %}
+<div data-refresh="20">
+{% call page_head('Cuisine', 'Commandes confirmées et préparations en cours') %}{% endcall %}
+<div class="grid g2" style="align-items:start">
+  <div><h2>À préparer <span class="badge">{{ todo | length }}</span></h2>
+    {% for o in todo %}<div class="ticket mode-{{ o.mode }}" style="margin-bottom:.8rem">{{ ticket_head(o, labels, est) }}{{ lines(o) }}
+      {% if o.payment_mode == 'online' and o.payment_status != 'paid' %}<div class="notice warn small">Paiement mobile non confirmé : attendre le règlement.</div>
+      {% else %}{{ act(o, est, 'start_preparation', 'Commencer la préparation', 'cuisine') }}{% endif %}</div>
+    {% else %}{{ empty('fa-utensils', 'Aucune commande confirmée.') }}{% endfor %}</div>
+  <div><h2>En préparation <span class="badge violet">{{ doing | length }}</span></h2>
+    {% for o in doing %}<div class="ticket mode-{{ o.mode }}" style="margin-bottom:.8rem">{{ ticket_head(o, labels, est) }}{{ lines(o, True, est, 'cuisine') }}
+      <div class="row">{{ act(o, est, 'complete_preparation', 'Préparation terminée', 'cuisine', 'btn btn-sm btn-success') }}</div>
+      {{ reason_form(o, est, 'incident', 'Signaler un incident', 'cuisine', 'Ex. ingrédient manquant') }}</div>
+    {% else %}<p class="muted">Rien en cours.</p>{% endfor %}</div>
+</div></div>
+{% endblock %}

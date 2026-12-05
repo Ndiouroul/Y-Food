@@ -1,0 +1,11 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge, est_status %}
+{% block title %}Établissements{% endblock %}
+{% block main %}
+{% call page_head('Établissements') %}<form method="get" class="row"><input name="q" value="{{ q }}" placeholder="Rechercher"><button class="btn btn-sm">OK</button></form>{% endcall %}
+<div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Établissement</th><th>Compte</th><th>Statut</th><th>Note</th><th></th></tr></thead><tbody>
+{% for e in rows %}<tr><td><strong>{{ e.name }}</strong><div class="small muted">{{ e.commune_code }} · créé le {{ e.created_at | dt('%d/%m/%Y') }}</div></td><td>{{ e.account.name }} {{ badge(e.account.qualification_status) }}</td><td>{{ badge(e.status) }} {{ est_status(statuses[e.id][0], statuses[e.id][1]) }}</td><td>{{ e.rating_avg }} ({{ e.rating_count }})</td>
+  <td>{% if e.status == 'published' %}<a class="small" href="{{ url_for('public.establishment', slug=e.slug) }}">Voir</a>{% endif %}
+    {% if e.status != 'suspended' and has_any('admin', 'moderator') %}<details class="inline"><summary class="small">Suspendre</summary><form class="row" method="post">{{ csrf() }}<input type="hidden" name="action" value="suspend"><input type="hidden" name="establishment_id" value="{{ e.id }}"><input type="hidden" name="q" value="{{ q }}"><input name="reason" placeholder="Motif" required><button class="btn btn-sm btn-danger">OK</button></form></details>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

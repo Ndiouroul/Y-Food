@@ -1,0 +1,29 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge %}
+{% block title %}{{ menu.title }}{% endblock %}
+{% block main %}
+{% call page_head(menu.title, menu.start_date.strftime('%d/%m/%Y') ~ ' → ' ~ menu.end_date.strftime('%d/%m/%Y'), url_for('pro.menus', est_id=est.id)) %}{{ badge(menu.status) }}
+  {% if 'catalog.manage' in perms %}<form method="post">{{ csrf() }}{% if menu.status in ('draft',) %}<button class="btn btn-sm" name="action" value="publish">Publier</button>{% elif menu.status in ('published', 'scheduled') %}<button class="btn btn-sm btn-outline" name="action" value="unpublish">Dépublier</button>{% endif %}{% if menu.status not in ('archived',) %} <button class="btn btn-sm btn-ghost" name="action" value="archive" data-confirm="Archiver ce menu ?">Archiver</button>{% endif %}</form>{% endif %}{% endcall %}
+<div class="grid g2" style="align-items:start">
+  {% if 'catalog.manage' in perms %}
+  <form class="card card-body form" method="post">{{ csrf() }}<input type="hidden" name="action" value="entries"><h3>Plats du menu</h3>
+    <p class="small muted">Seuls les articles validés peuvent être proposés. Prix spécifique et quantité limitée facultatifs.</p>
+    {% for it in items if it.validated_version %}{% set e = entries.get(it.id) %}
+    <div class="row"><label class="opt grow"><input type="checkbox" name="item_id" value="{{ it.id }}" {{ 'checked' if e }}> {{ it.name }} <small class="muted">{{ it.price | fcfa }}</small></label>
+      <input name="price_{{ it.id }}" value="{{ e.price | int if e and e.price else '' }}" placeholder="Prix menu" style="width:100px"><input name="limit_{{ it.id }}" value="{{ e.quantity_limit | qty if e and e.quantity_limit is not none else '' }}" placeholder="Qté" style="width:70px"></div>
+    {% endfor %}
+    <button class="btn">Enregistrer les plats</button></form>
+  {% endif %}
+  <div class="stack">
+    <div class="card"><div class="card-head"><h3>Disponibilités en service</h3></div><div class="table-wrap"><table class="table"><tbody>
+      {% for e in menu.entries %}<tr><td>{{ items | selectattr('id', 'equalto', e.item_id) | map(attribute='name') | first }}</td><td class="small">{% if e.quantity_limit is not none %}{{ e.sold | qty }} / {{ e.quantity_limit | qty }} · reste {{ remaining(e) | qty }}{% else %}{{ e.sold | qty }} vendus{% endif %}</td>
+        <td>{{ badge('sold_out') if e.sold_out else badge('available') }}</td>
+        <td><form method="post">{{ csrf() }}<input type="hidden" name="action" value="sold_out"><input type="hidden" name="entry_id" value="{{ e.id }}"><input type="hidden" name="value" value="{{ '0' if e.sold_out else '1' }}"><button class="btn btn-sm btn-outline">{{ 'Remettre' if e.sold_out else 'Épuisé' }}</button></form></td></tr>
+      {% else %}<tr><td class="muted">Aucun plat.</td></tr>{% endfor %}</tbody></table></div></div>
+    {% if 'catalog.manage' in perms %}<details class="card card-body inline"><summary>Modifier la période</summary>
+      <form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="save">
+        <input name="title" value="{{ menu.title }}"><div class="grid g2"><input type="date" name="start_date" value="{{ menu.start_date }}"><input type="date" name="end_date" value="{{ menu.end_date }}"><input type="time" name="available_from" value="{{ menu.available_from }}"><input type="time" name="available_until" value="{{ menu.available_until }}"></div>
+        <input name="note" value="{{ menu.note }}" placeholder="Note"><button class="btn btn-sm">Enregistrer</button></form></details>{% endif %}
+  </div>
+</div>
+{% endblock %}

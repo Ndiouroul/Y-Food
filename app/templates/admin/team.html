@@ -1,0 +1,10 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head %}
+{% block title %}Équipe{% endblock %}
+{% block main %}
+{% call page_head('Équipe Y-Food & rôles') %}{% endcall %}
+<div class="grid g2" style="align-items:start">
+  <div class="card"><div class="table-wrap"><table class="table"><tbody>{% for r in rows %}<tr><td>{{ users[r.user_id].email if users[r.user_id] else r.user_id }}</td><td>{{ roles[r.role] }}</td><td><form method="post">{{ csrf() }}<input type="hidden" name="action" value="revoke"><input type="hidden" name="assignment_id" value="{{ r.id }}"><button class="btn btn-sm btn-ghost" data-confirm="Retirer ce rôle ?">Retirer</button></form></td></tr>{% endfor %}</tbody></table></div></div>
+  <form class="card card-body form" method="post">{{ csrf() }}<input type="hidden" name="action" value="invite"><h3>Attribuer un rôle</h3><input type="email" name="email" required placeholder="email"><select name="role">{% for k, v in roles.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select><button class="btn btn-sm">Attribuer</button><p class="small muted">Un nouveau compte reçoit un lien d'activation ; il choisit lui-même ses identifiants.</p></form>
+</div>
+{% endblock %}

@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% from "partials/macros.html" import csrf, ostatus, badge %}
+{% block title %}Commande {{ order.number }}{% endblock %}
+{% block content %}
+{% set live = order.status not in ('served', 'collected', 'delivered', 'cancelled', 'rejected') %}
+<div class="container" style="margin:1.5rem auto 3rem;max-width:900px" {% if live and not proposal %}data-refresh="20"{% endif %}>
+  <a class="small muted" href="{{ url_for('public.establishment', slug=est.slug) }}"><i class="fa-solid fa-arrow-left"></i> {{ est.name }}</a>
+  <div class="row between" style="margin-top:.6rem"><h1 style="margin:0">Commande {{ order.number }}</h1>{{ ostatus(order.status, labels) }}</div>
+  <p class="muted">{{ {'dine_in': 'Sur place', 'pickup': 'À emporter', 'delivery': 'Livraison Y-Transit'}[order.mode] }}{% if order.table_label %} · {{ order.table_label }}{% endif %} · passée le {{ order.created_at | dt }}</p>
+  {% set flow = ['received', 'confirmed', 'in_preparation', 'preparation_completed'] + (['awaiting_service', 'served'] if order.mode == 'dine_in' else ['ready_for_pickup', 'collected'] if order.mode == 'pickup' else ['handoff_to_transit', 'delivering', 'delivered']) %}
+  {% set reached = events | map(attribute='to_status') | list %}
+  <div class="steps">{% for s in flow %}<span class="{{ 'on' if s == order.status else 'ok' if s in reached else '' }}">{{ labels[s] }}</span>{% endfor %}</div>
+
+  {% if proposal %}
+  <div class="card card-body" style="border:2px solid var(--mango)">
+    <h3><i class="fa-solid fa-triangle-exclamation" style="color:var(--mango)"></i> L'établissement vous propose une modification</h3>
+    {% if proposal.message %}<p>{{ proposal.message }}</p>{% endif %}
+    <ul>{% for c in proposal.changes %}<li>{% if c.action == 'remove' %}Retrait de <strong>{{ c.name }}</strong>{% elif c.action == 'quantity' %}<strong>{{ c.name }}</strong> : quantité ramenée à {{ c.quantity }}{% else %}<strong>{{ c.name }}</strong> remplacé par <strong>{{ c.replacement.name }}</strong> ({{ c.replacement.line_total | fcfa }}){% endif %}</li>{% endfor %}</ul>
+    <p>Nouveau total : <strong>{{ proposal.new_total | fcfa }}</strong> <span class="muted">(au lieu de {{ proposal.previous_total | fcfa }})</span> · réponse attendue avant {{ proposal.expires_at | dt('%H:%M') }}</p>
+    <div class="row"><form method="post" action="{{ url_for('public.respond_proposal', number=order.number) }}">{{ csrf() }}<input type="hidden" name="decision" value="accept"><button class="btn btn-success">Accepter</button></form>
+      <form method="post" action="{{ url_for('public.respond_proposal', number=order.number) }}" data-confirm="Refuser annule la commande. Continuer ?">{{ csrf() }}<input type="hidden" name="decision" value="decline"><button class="btn btn-outline">Refuser (annuler la commande)</button></form></div>
+  </div>
+  {% endif %}
+
+  <div class="grid g2" style="margin-top:1rem;align-items:start">
+    <div class="card"><div class="card-head"><h3>Détail</h3></div><div class="card-body">
+      {% for l in order.lines if l.status != 'removed' %}<div class="row between"><span><span class="qty-pill">{{ l.quantity | qty }}</span> {{ l.name }}{% if l.options %} <small class="muted">({% for o in l.options %}{{ o.option }}{{ ', ' if not loop.last }}{% endfor %})</small>{% endif %}</span><strong>{{ l.line_total | fcfa }}</strong></div>{% endfor %}
+      <hr style="border:0;border-top:1px solid var(--line)">
+      <dl class="kv"><dt>Produits</dt><dd class="right">{{ order.subtotal | fcfa }}</dd>
+        {% if order.service_fee %}<dt>Frais de service</dt><dd class="right">{{ order.service_fee | fcfa }}</dd>{% endif %}
+        {% if order.delivery_fee %}<dt>Livraison Y-Transit</dt><dd class="right">{{ order.delivery_fee | fcfa }}</dd>{% endif %}
+        <dt><strong>Total</strong></dt><dd class="right"><strong>{{ order.total | fcfa }}</strong></dd>
+        <dt>Paiement</dt><dd class="right">{{ badge(order.payment_status) }}</dd>
+        {% if order.amount_refunded %}<dt>Remboursé</dt><dd class="right">{{ order.amount_refunded | fcfa }}</dd>{% endif %}</dl>
+      {% if order.reject_reason %}<div class="notice danger">Refus : {{ order.reject_reason }}</div>{% endif %}
+      {% if order.cancel_reason %}<div class="notice">Annulation : {{ order.cancel_reason }}</div>{% endif %}
+    </div></div>
+    <div class="stack">
+      {% if order.payment_mode == 'online' and order.payment_status in ('unpaid', 'pending') and order.status not in ('cancelled', 'rejected') %}
+      <div class="card card-body">
+        <h3><i class="fa-solid fa-mobile-screen" style="color:var(--blue-600)"></i> Paiement mobile</h3>
+        {% if pending_payment %}
+          <p>Envoyez <strong>{{ pending_payment.amount | fcfa }}</strong> via {{ methods[pending_payment.method] }} au <strong>{{ est.wave_number if pending_payment.method == 'wave' else est.orange_money_number }}</strong> en indiquant la référence :</p>
+          <div class="big-code">{{ pending_payment.reference }}</div>
+          <p class="small muted">Le paiement est confirmé par l'opérateur ou vérifié par l'établissement ; la préparation démarre ensuite.</p>
+        {% endif %}
+        <form class="row" method="post" action="{{ url_for('public.pay', number=order.number) }}">{{ csrf() }}
+          <select name="method">{% if est.wave_number %}<option value="wave">Wave</option>{% endif %}{% if est.orange_money_number %}<option value="orange_money">Orange Money</option>{% endif %}{% if wallet is not none and wallet >= order.total %}<option value="gpu_wallet">Rémunération GPU ({{ wallet | fcfa }})</option>{% endif %}</select>
+          <button class="btn btn-outline btn-sm">{{ 'Changer de moyen' if pending_payment else 'Payer' }}</button></form>
+      </div>
+      {% endif %}
+      {% if mission %}
+      <div class="card card-body">
+        <h3><i class="fa-solid fa-motorcycle" style="color:var(--sky)"></i> Livraison Y-Transit</h3>
+        <p>{{ badge(mission.status) }} {{ mission_labels.get(mission.status, mission.status) }}</p>
+        {% if mission.courier and mission.courier.display_name %}<p class="small">Livreur : <strong>{{ mission.courier.display_name }}</strong>{% if mission.courier.transport_type %} · {{ mission.courier.transport_type }}{% endif %}</p>{% endif %}
+        {% if mission.delivery_code and order.status in ('handoff_to_transit', 'delivering') %}<p class="small">Code à communiquer au livreur à la remise :</p><div class="big-code">{{ mission.delivery_code }}</div>{% endif %}
+      </div>
+      {% endif %}
+      <div class="card"><div class="card-head"><h3>Historique</h3></div><ul class="timeline" style="padding:0 1rem">
+        {% for e in events %}<li><i class="fa-solid fa-circle" style="color:var(--blue-400);font-size:.55rem;margin-top:.45rem"></i><div><strong>{{ labels.get(e.to_status, e.to_status) }}</strong><div class="small muted">{{ e.created_at | dt }}{% if e.reason and e.actor_type in ('staff', 'transit') %} · {{ e.reason }}{% endif %}</div></div></li>{% endfor %}
+      </ul></div>
+      {% if order.status in ('received', 'availability_check', 'awaiting_customer_confirmation', 'confirmed') %}
+      <details class="card card-body inline"><summary>Annuler ma commande</summary>
+        <form class="form" method="post" action="{{ url_for('public.cancel', number=order.number) }}">{{ csrf() }}
+          <div class="field"><label>Motif</label><input name="reason" required minlength="3"></div>
+          <button class="btn btn-danger btn-sm">Annuler la commande</button></form>
+        <p class="small muted">Possible tant que la préparation n'a pas commencé. Un paiement déjà reçu est remboursé par l'établissement.</p></details>
+      {% endif %}
+      {% if order.status in ('served', 'collected', 'delivered') and not rating %}
+      <div class="card card-body"><h3>Votre avis</h3>
+        <form class="form" method="post" action="{{ url_for('public.rate', number=order.number) }}">{{ csrf() }}
+          <div class="field"><label>Établissement et préparation</label><div class="choice">{% for i in range(1, 6) %}<label><input type="radio" name="score" value="{{ i }}" required><span>{{ i }} <i class="fa-solid fa-star c-sun"></i></span></label>{% endfor %}</div></div>
+          <div class="field"><label>Fiabilité des disponibilités (facultatif)</label><div class="choice">{% for i in range(1, 6) %}<label><input type="radio" name="accuracy" value="{{ i }}"><span>{{ i }}</span></label>{% endfor %}</div></div>
+          {% if order.mode == 'delivery' %}<div class="field"><label>Livraison — transmise à Y-Transit, jamais imputée à l'établissement</label><div class="choice">{% for i in range(1, 6) %}<label><input type="radio" name="delivery_score" value="{{ i }}"><span>{{ i }}</span></label>{% endfor %}</div></div>{% endif %}
+          <div class="field"><label>Commentaire</label><textarea name="comment" rows="2" maxlength="500"></textarea></div>
+          <button class="btn">Envoyer</button></form></div>
+      {% elif rating %}<div class="notice"><i class="fa-solid fa-heart"></i> Merci pour votre avis ({{ rating.score }}/5).</div>{% endif %}
+    </div>
+  </div>
+  <p class="small muted" style="margin-top:1rem">Gardez le lien de cette page : il permet de suivre la commande sans compte.</p>
+</div>
+{% endblock %}

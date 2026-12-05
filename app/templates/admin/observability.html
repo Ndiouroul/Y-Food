@@ -1,0 +1,12 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import page_head, badge, stat %}
+{% block title %}Observabilité{% endblock %}
+{% block main %}
+{% call page_head('Observabilité') %}{% endcall %}
+<div class="grid g3">{{ stat('Événements dans l\'outbox', outbox, 'fa-inbox') }}{% if accounting %}{{ stat('Position comptable', accounting.position, 'fa-book') }}{% endif %}{{ stat('Appels API (24 h)', api | sum(attribute=1), 'fa-plug') }}</div>
+<div class="grid g2" style="margin-top:1rem;align-items:start">
+  <div class="card"><div class="card-head"><h3>API (24 h)</h3></div><div class="table-wrap"><table class="table"><tbody>{% for code, n, avg in api %}<tr><td>HTTP {{ code }}</td><td>{{ n }}</td><td>{{ (avg or 0) | round | int }} ms</td></tr>{% else %}<tr><td class="muted">Aucun appel.</td></tr>{% endfor %}</tbody></table></div></div>
+  <div class="card"><div class="card-head"><h3>Tâches planifiées</h3></div><div class="table-wrap"><table class="table"><tbody>{% for j in jobs %}<tr><td>{{ j.key }}</td><td>{{ badge(j.status) }}</td><td class="small muted">{{ j.started_at | dt }}</td></tr>{% else %}<tr><td class="muted">Aucune exécution.</td></tr>{% endfor %}</tbody></table></div></div>
+</div>
+<div class="card" style="margin-top:1rem"><div class="card-head"><h3>Derniers événements</h3></div><div class="table-wrap"><table class="table"><tbody>{% for e in last_events %}<tr><td class="mono small">{{ e.seq }}</td><td>{{ e.event_type }}</td><td class="mono small">{{ e.entity_id }}</td><td class="small muted">{{ e.occurred_at | dt }}</td></tr>{% endfor %}</tbody></table></div></div>
+{% endblock %}

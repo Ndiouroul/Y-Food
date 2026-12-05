@@ -1,0 +1,24 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge %}
+{% from "partials/accounting.html" import period_form, overview, journal_table with context %}
+{% block title %}Comptabilité{% endblock %}
+{% block main %}
+{% call page_head('Comptabilité', 'Plateforme et établissements — journal chaîné, clôtures signées, anomalies') %}<span class="badge">position {{ status.position }}</span>{% endcall %}
+{% call period_form(params) %}<select name="scope_id"><option value="">Tous les périmètres</option>{% for k, v in names.items() %}<option value="{{ k }}" {{ 'selected' if params.scope_id == k }}>{{ v }}</option>{% endfor %}</select>{% endcall %}
+{{ overview(data) }}
+<div class="grid g3" style="margin-top:1rem">
+  <div class="card card-body"><h3>Revenus Y-Food</h3><dl class="kv"><dt>Abonnements</dt><dd>{{ data.subscription_revenue | fcfa }}</dd><dt>Services IA</dt><dd>{{ data.ai_revenue | fcfa }}</dd><dt>Rémunérations GPU</dt><dd>{{ data.gpu_rewards | fcfa }}</dd><dt>Portefeuilles GPU dus</dt><dd>{{ data.gpu_wallets | fcfa }}</dd></dl></div>
+  <div class="card card-body"><h3>Contrôles</h3>
+    <form method="post" class="row">{{ csrf() }}<input type="hidden" name="op" value="integrity"><button class="btn btn-sm btn-outline">Vérifier l'intégrité du journal</button></form>
+    <form method="post" class="row" style="margin-top:.5rem">{{ csrf() }}<input type="hidden" name="op" value="close"><input type="date" name="day" required><button class="btn btn-sm">Clôturer la journée</button></form></div>
+  <div class="card card-body"><h3>Contre-passation</h3><form class="form" method="post">{{ csrf() }}<input type="hidden" name="op" value="reverse"><input name="seq" placeholder="N° d'écriture" required><input name="reason" placeholder="Motif" required><button class="btn btn-sm btn-danger" data-confirm="Contre-passer cette écriture ?">Contre-passer</button></form></div>
+</div>
+<div class="card" style="margin-top:1rem"><div class="card-head"><h3>Par périmètre</h3></div><div class="table-wrap"><table class="table"><thead><tr><th>Périmètre</th><th class="right">Produits</th><th class="right">Coûts</th><th class="right">Charges</th><th class="right">Marge</th></tr></thead><tbody>
+  {% for r in report.rows %}<tr><td>{{ names.get(r.key, r.key) }}</td><td class="right">{{ r.revenue | fcfa }}</td><td class="right">{{ r.direct_costs | fcfa }}</td><td class="right">{{ r.expenses | fcfa }}</td><td class="right"><strong>{{ r.margin | fcfa }}</strong></td></tr>{% endfor %}</tbody></table></div></div>
+<div class="grid g2" style="margin-top:1rem;align-items:start">
+  <div class="card"><div class="card-head"><h3>Anomalies</h3></div><div class="table-wrap"><table class="table"><tbody>{% for a in anomalies.anomalies %}<tr><td>{{ a.kind }}<div class="small muted">{{ a.description }}</div></td><td>{{ badge(a.status) }}</td>
+    <td>{% if a.status == 'open' %}<form class="row" method="post">{{ csrf() }}<input type="hidden" name="op" value="resolve"><input type="hidden" name="id" value="{{ a.id }}"><select name="status"><option value="justified">Justifiée</option><option value="corrected">Corrigée</option></select><input name="resolution" placeholder="Explication" required><button class="btn btn-sm">OK</button></form>{% else %}<span class="small">{{ a.resolution }}</span>{% endif %}</td></tr>{% else %}<tr><td class="muted">Aucune anomalie.</td></tr>{% endfor %}</tbody></table></div></div>
+  <div class="card"><div class="card-head"><h3>Clôtures</h3></div><div class="table-wrap"><table class="table"><tbody>{% for c in closures.closures %}<tr><td>{{ c.day }}</td><td>{{ c.entries }} écritures</td><td>{{ badge('validated' if c.valid_signature else 'anomaly') }}</td></tr>{% else %}<tr><td class="muted">Aucune clôture.</td></tr>{% endfor %}</tbody></table></div></div>
+</div>
+<div style="margin-top:1rem">{{ journal_table(journal.entries, names) }}</div>
+{% endblock %}

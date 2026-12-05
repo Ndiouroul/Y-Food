@@ -1,0 +1,12 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge %}
+{% block title %}Inventaire{% endblock %}
+{% block main %}
+{% call page_head('Inventaire du ' ~ (inv.created_at | dt), inv.note, url_for('pro.stock', est_id=est.id)) %}{{ badge(inv.status) }}{% endcall %}
+<form class="card" method="post">{{ csrf() }}<div class="table-wrap"><table class="table"><thead><tr><th>Ingrédient</th><th class="right">Théorique (au démarrage)</th><th>Compté</th>{% if inv.status == 'validated' %}<th class="right">Écart</th>{% endif %}</tr></thead><tbody>
+  {% for l in inv.lines %}<tr><td>{{ l.name }}</td><td class="right">{{ l.expected }} {{ units.get(l.unit, l.unit) }}</td>
+    <td>{% if inv.status == 'draft' %}<input name="counted_{{ l.ingredient_id }}" value="{{ l.counted or '' }}" style="width:110px">{% else %}{{ l.counted }}{% endif %}</td>
+    {% if inv.status == 'validated' %}<td class="right">{{ l.difference }}</td>{% endif %}</tr>{% endfor %}</tbody></table></div>
+  {% if inv.status == 'draft' %}<div class="card-foot row"><button class="btn btn-outline" name="action" value="save">Enregistrer</button><button class="btn" name="action" value="validate" data-confirm="Valider l'inventaire ? Les écarts seront enregistrés comme mouvements.">Valider l'inventaire</button></div>{% endif %}
+</form>
+{% endblock %}

@@ -1,0 +1,54 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge %}
+{% block title %}Établissement{% endblock %}
+{% block main %}
+{% call page_head('Paramètres de l\'établissement', public_url) %}
+  <form method="post">{{ csrf() }}{% if est.status == 'published' %}<button class="btn btn-outline btn-sm" name="action" value="unpublish">Dépublier</button>{% else %}<button class="btn btn-sm" name="action" value="publish">Publier</button>{% endif %}</form>{% endcall %}
+{% if issues %}<div class="notice warn"><strong>À compléter avant publication :</strong> {{ issues | join(' ') }}</div>{% endif %}
+<div class="grid g2" style="margin-top:1rem;align-items:start">
+  <form class="card card-body form" method="post" enctype="multipart/form-data">{{ csrf() }}<input type="hidden" name="action" value="info"><h3>Informations publiques</h3>
+    <div class="field"><label>Nom</label><input name="name" value="{{ est.name }}" required></div>
+    <div class="field"><label>Activités</label><div class="grid g2">{% for c in est.account.activity_codes %}<label class="opt"><input type="checkbox" name="activity_codes" value="{{ c }}" {{ 'checked' if c in est.activity_codes }}> {{ activities[c].name if c in activities else c }}</label>{% endfor %}</div></div>
+    <div class="field"><label>Description</label><textarea name="description" rows="3">{{ est.description }}</textarea></div>
+    <div class="field"><label>Spécialités</label><input name="specialties" value="{{ est.specialties }}"></div>
+    <div class="grid g2"><div class="field"><label>Adresse</label><input name="address" value="{{ est.address }}"></div><div class="field"><label>Code commune (référentiel Y-Transit)</label><input name="commune_code" value="{{ est.commune_code }}"></div>
+      <div class="field"><label>Latitude</label><input name="lat" value="{{ est.lat if est.lat is not none else '' }}"></div><div class="field"><label>Longitude</label><input name="lng" value="{{ est.lng if est.lng is not none else '' }}"></div>
+      <div class="field"><label>Téléphone</label><input name="phone" value="{{ est.phone }}"></div><div class="field"><label>WhatsApp</label><input name="whatsapp" value="{{ est.whatsapp }}"></div>
+      <div class="field"><label>Email</label><input name="email" value="{{ est.email }}"></div><div class="field"><label>Couleur</label><input type="color" name="accent" value="{{ est.accent }}"></div>
+      <div class="field"><label>Contact de remise (livreur)</label><input name="pickup_contact_name" value="{{ est.pickup_contact_name }}"></div><div class="field"><label>Téléphone de remise</label><input name="pickup_contact_phone" value="{{ est.pickup_contact_phone }}"></div></div>
+    <div class="field"><label>Instructions d'accès</label><input name="access_instructions" value="{{ est.access_instructions }}"></div>
+    <label class="opt"><input type="checkbox" name="show_phone" value="1" {{ 'checked' if est.show_phone }}> Afficher le téléphone sur la page publique</label>
+    <div class="grid g2"><div class="field"><label>Logo</label><input type="file" name="logo" accept="image/*"></div><div class="field"><label>Couverture</label><input type="file" name="cover" accept="image/*"></div></div>
+    <button class="btn">Enregistrer</button></form>
+  <div class="stack">
+    <form class="card card-body form" method="post">{{ csrf() }}<input type="hidden" name="action" value="override"><h3>Statut d'ouverture</h3>
+      <select name="override">{% for k, v in overrides.items() %}<option value="{{ k }}" {{ 'selected' if est.override == k }}>{{ v }}</option>{% endfor %}</select>
+      <input name="note" value="{{ est.override_note }}" placeholder="Message aux clients (facultatif)"><button class="btn btn-sm">Appliquer</button></form>
+    <form class="card card-body form" method="post">{{ csrf() }}<input type="hidden" name="action" value="hours"><h3>Horaires</h3>
+      <p class="small muted">Format : 08:00-14:00, 18:00-23:00. Une plage peut passer minuit. Vide = fermé.</p>
+      <div class="table-wrap"><table class="table"><thead><tr><th></th><th>Ouverture</th><th>Prise de commande</th></tr></thead><tbody>
+      {% for d in range(7) %}<tr><td>{{ days[d] }}</td><td><input name="open_{{ d }}" value="{{ fmt_hours(est.opening_hours.get(d|string)) }}"></td><td><input name="order_{{ d }}" value="{{ fmt_hours(est.ordering_hours.get(d|string)) }}" placeholder="= ouverture"></td></tr>{% endfor %}</tbody></table></div>
+      <button class="btn btn-sm">Enregistrer les horaires</button></form>
+  </div>
+</div>
+<form class="card card-body form" method="post" style="margin-top:1rem">{{ csrf() }}<input type="hidden" name="action" value="modes"><h3>Modes de réception, paiement et règles de commande</h3>
+  <div class="grid g3"><label class="opt"><input type="checkbox" name="dine_in" value="1" {{ 'checked' if est.dine_in }}> Sur place</label><label class="opt"><input type="checkbox" name="pickup" value="1" {{ 'checked' if est.pickup }}> À emporter</label>
+    <label class="opt"><input type="checkbox" name="delivery" value="1" {{ 'checked' if est.delivery }} {{ 'disabled' if not transit_ok }}> Livraison Y-Transit{% if not transit_ok %} <small class="muted">(non raccordée)</small>{% endif %}</label></div>
+  <div class="grid g3"><div class="field"><label>Rayon de livraison (km)</label><input name="delivery_radius_km" value="{{ est.delivery_radius_km }}"></div>
+    <div class="field" style="grid-column:span 2"><label>Communes desservies (codes, séparés par des virgules)</label><input name="delivery_communes" value="{{ est.delivery_communes | join(', ') }}"></div></div>
+  <div class="field"><label>Modes de paiement</label><div class="grid g2">{% for k, v in payment_modes.items() %}<label class="opt"><input type="checkbox" name="payment_modes" value="{{ k }}" {{ 'checked' if k in rules.payment_modes }}> {{ v }}</label>{% endfor %}</div></div>
+  <div class="grid g4"><div class="field"><label>N° marchand Wave</label><input name="wave_number" value="{{ est.wave_number }}"></div><div class="field"><label>N° marchand Orange Money</label><input name="orange_money_number" value="{{ est.orange_money_number }}"></div>
+    <div class="field"><label>Minimum de commande</label><input name="min_order" value="{{ rules.min_order }}"></div><div class="field"><label>Frais de service</label><input name="service_fee" value="{{ rules.service_fee }}"></div>
+    <div class="field"><label>Préparation moyenne (min)</label><input name="prep_minutes" value="{{ rules.prep_minutes }}"></div><div class="field"><label>Réservation des quantités (min)</label><input name="reservation_ttl_min" value="{{ rules.reservation_ttl_min or '' }}" placeholder="par défaut"></div></div>
+  <label class="opt"><input type="checkbox" name="auto_decrement" value="1" {{ 'checked' if rules.auto_decrement }}> Décrémenter automatiquement les ingrédients selon les recettes (à la fin de la préparation)</label>
+  <div class="field"><label>Conditions affichées aux clients</label><textarea name="conditions" rows="2">{{ rules.conditions }}</textarea></div>
+  <h4>Vente aux professionnels</h4>
+  <label class="opt"><input type="checkbox" name="supply_enabled" value="1" {{ 'checked' if rules.supply_enabled }}> Ouvrir ma carte aux commandes d'approvisionnement d'autres établissements</label>
+  <div class="grid g2"><div class="field"><label>Montant minimum</label><input name="supply_min_total" value="{{ rules.supply_min_total }}"></div><div class="field"><label>Conditions de vente et de livraison</label><textarea name="supply_terms" rows="2">{{ rules.supply_terms }}</textarea></div></div>
+  <button class="btn">Enregistrer</button></form>
+<form class="card card-body form" method="post" style="margin-top:1rem">{{ csrf() }}<input type="hidden" name="action" value="settlement"><h3>Reversements</h3>
+  <p class="small muted">Les frais de livraison encaissés reviennent à Y-Transit, les frais de service à Y-Food : enregistrez leur reversement pour solder ces dettes.</p>
+  <div class="grid g4"><select name="kind"><option value="transit">Frais de livraison → Y-Transit</option><option value="service">Frais de service → Y-Food</option></select><input name="amount" placeholder="Montant" required><select name="method"><option value="bank">Virement</option><option value="wave">Wave</option><option value="orange_money">Orange Money</option><option value="cash">Espèces</option></select><input name="reference" placeholder="Référence" required></div>
+  <button class="btn btn-sm">Enregistrer le reversement</button></form>
+<div class="card card-body" style="margin-top:1rem"><h3>QR code de la page</h3><div class="row"><div class="qr-box"><img src="{{ url_for('public.qr', slug=est.slug) }}" alt=""></div><a class="btn btn-outline btn-sm" href="{{ url_for('public.qr', slug=est.slug, dl=1) }}">Télécharger</a></div></div>
+{% endblock %}

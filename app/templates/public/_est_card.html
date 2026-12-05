@@ -1,0 +1,16 @@
+{% from "partials/macros.html" import est_status %}
+<a class="est-card" href="{{ url_for('public.establishment', slug=e.slug) }}" style="--c:{{ e.accent or '#e8590c' }}">
+  <div class="est-cover" {% if e.cover_key %}style="background-image:url('{{ e.cover_key | media }}')"{% endif %}>
+    <span class="est-logo">{% if e.logo_key %}<img src="{{ e.logo_key | media }}" alt="">{% else %}{{ e.name | initials }}{% endif %}</span>
+  </div>
+  <div class="est-body">
+    <div class="row between"><strong>{{ e.name }}</strong>{% if e.rating_count %}<span class="small"><i class="fa-solid fa-star c-sun"></i> {{ '%.1f' % e.rating_avg }} <span class="muted">({{ e.rating_count }})</span></span>{% endif %}</div>
+    <p class="small muted" style="margin:.2rem 0 .6rem">{{ e.specialties or e.description[:80] }}</p>
+    <div class="chips">
+      {% set st = statuses[e.id] %}{{ est_status(st[0], st[1]) }}
+      {% if e.dine_in %}<span class="chip bissap">Sur place</span>{% endif %}
+      {% if e.pickup %}<span class="chip mint">À emporter</span>{% endif %}
+      {% if e.delivery %}<span class="chip sky">Livraison</span>{% endif %}
+    </div>
+  </div>
+</a>

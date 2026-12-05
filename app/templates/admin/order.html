@@ -1,0 +1,14 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import page_head, badge, ostatus %}
+{% block title %}{{ order.number }}{% endblock %}
+{% block main %}
+{% call page_head('Commande ' ~ order.number, order.establishment.name, url_for('admin.orders_page')) %}{{ ostatus(order.status, labels) }}{% endcall %}
+<div class="grid g2" style="align-items:start">
+  <div class="stack"><div class="card card-body"><h3>Contenu</h3>{% for l in order.lines %}<div class="row between small"><span>{{ l.quantity | qty }} × {{ l.name }} <span class="muted">({{ l.status }})</span></span><span>{{ l.line_total | fcfa }}</span></div>{% endfor %}
+    <dl class="kv" style="margin-top:.6rem"><dt>Total</dt><dd>{{ order.total | fcfa }}</dd><dt>Paiement</dt><dd>{{ order.payment_mode }} · {{ badge(order.payment_status) }}</dd><dt>Corrélation</dt><dd class="mono small">{{ order.correlation_id }}</dd></dl></div>
+    <div class="card"><div class="card-head"><h3>Paiements</h3></div><div class="table-wrap"><table class="table"><tbody>{% for p in pays %}<tr><td class="mono small">{{ p.reference }}</td><td>{{ p.method }}</td><td>{{ p.amount | fcfa }}</td><td>{{ badge(p.status) }}</td><td class="small">{{ p.confirmation_source }}</td></tr>{% endfor %}</tbody></table></div></div>
+    {% if mission %}<div class="card card-body"><h3>Mission Y-Transit</h3><dl class="kv"><dt>Mission</dt><dd>{{ mission.external_number or '—' }} ({{ mission.external_id or 'non transmise' }})</dd><dt>État</dt><dd>{{ badge(mission.status) }}</dd><dt>Tentatives</dt><dd>{{ mission.attempts }}</dd><dt>Erreur</dt><dd>{{ mission.last_error or '—' }}</dd></dl>
+      <ul class="small">{% for e in transit_events %}<li>{{ e.received_at | dt }} · {{ e.source }} · {{ e.event_type }} {{ e.status }} {{ '✓' if e.applied }} {{ e.note }}</li>{% endfor %}</ul></div>{% endif %}</div>
+  <div class="card"><div class="card-head"><h3>Historique</h3></div><ul class="timeline" style="padding:0 1rem">{% for e in events %}<li><div><strong>{{ labels.get(e.from_status, e.from_status) or '∅' }} → {{ labels.get(e.to_status, e.to_status) }}</strong><div class="small muted">{{ e.created_at | dt }} · {{ e.actor_type }} {{ e.actor_id or '' }} {{ e.workstation }} · {{ e.reason }}</div></div></li>{% endfor %}</ul></div>
+</div>
+{% endblock %}

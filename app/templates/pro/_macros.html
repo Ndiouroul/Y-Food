@@ -1,0 +1,31 @@
+{% from "partials/macros.html" import csrf, ostatus, badge %}
+{% macro ticket_head(o, labels, est) %}
+  <div class="row between"><h3><a href="{{ url_for('pro.order_detail', est_id=est.id, order_id=o.id) }}">{{ o.number }}</a></h3>{{ ostatus(o.status, labels) }}</div>
+  <div class="small muted">{{ {'dine_in': 'Sur place', 'pickup': 'À emporter', 'delivery': 'Livraison'}[o.mode] }}{% if o.table_label %} · <strong>{{ o.table_label }}</strong>{% endif %} · {{ o.customer_name }} · {{ o.created_at | dt('%H:%M') }}{% if o.promised_at %} · promis {{ o.promised_at | dt('%H:%M') }}{% endif %}</div>
+{% endmacro %}
+{% macro lines(o, toggle=False, est=None, back='') %}
+  <ul class="lines">{% for l in o.lines if l.status not in ('removed',) %}
+    <li class="{{ 'done' if l.prepared }}"><span><span class="qty-pill">{{ l.quantity | qty }}</span> {{ l.name }}
+      {% if l.options %}<small class="muted">({% for x in l.options %}{{ x.option }}{{ ', ' if not loop.last }}{% endfor %})</small>{% endif %}
+      {% if l.notes %}<div class="small" style="color:var(--bissap)">« {{ l.notes }} »</div>{% endif %}</span>
+      {% if toggle %}<form method="post" action="{{ url_for('pro.order_action', est_id=est.id, order_id=o.id) }}">{{ csrf() }}<input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="line_id" value="{{ l.id }}"><button class="icon-btn" name="action" value="toggle_line" title="Ligne prête"><i class="fa-{{ 'solid' if l.prepared else 'regular' }} fa-square-check"></i></button></form>
+      {% else %}<span class="small nowrap">{{ l.line_total | fcfa }}</span>{% endif %}</li>{% endfor %}</ul>
+  {% if o.notes %}<div class="notice small">{{ o.notes }}</div>{% endif %}
+{% endmacro %}
+{% macro act(o, est, action, label, back, cls='btn btn-sm', confirm=None) %}
+  <form method="post" action="{{ url_for('pro.order_action', est_id=est.id, order_id=o.id) }}" {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>{{ csrf() }}<input type="hidden" name="back" value="{{ back }}"><button class="{{ cls }}" name="action" value="{{ action }}">{{ label }}</button></form>
+{% endmacro %}
+{% macro reason_form(o, est, action, label, back, placeholder='Motif') %}
+  <details class="inline"><summary class="small">{{ label }}</summary>
+    <form class="row" method="post" action="{{ url_for('pro.order_action', est_id=est.id, order_id=o.id) }}">{{ csrf() }}<input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="action" value="{{ action }}"><input name="reason" placeholder="{{ placeholder }}" required minlength="3" class="grow"><button class="btn btn-sm btn-outline">OK</button></form></details>
+{% endmacro %}
+{% macro collect_form(o, est, back, pending=None) %}
+  <details class="inline"><summary class="small"><i class="fa-solid fa-coins"></i> Encaisser {{ (o.total - o.amount_paid + o.amount_refunded) | fcfa }}</summary>
+    <form class="form" method="post" action="{{ url_for('pro.order_action', est_id=est.id, order_id=o.id) }}">{{ csrf() }}<input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="action" value="collect">
+      <div class="grid g2"><select name="method"><option value="cash">Espèces</option><option value="card">Carte</option><option value="wave">Wave (vérifié)</option><option value="orange_money">Orange Money (vérifié)</option></select>
+        <input name="amount" placeholder="Montant reçu (espèces)" inputmode="numeric"></div>
+      <input name="provider_reference" placeholder="Référence de transaction (paiement mobile)">
+      <button class="btn btn-sm btn-success">Enregistrer l'encaissement</button></form></details>
+  {% if pending %}<details class="inline"><summary class="small"><i class="fa-solid fa-mobile-screen"></i> Paiement mobile {{ pending.reference }} attendu</summary>
+    <form class="row" method="post" action="{{ url_for('pro.order_action', est_id=est.id, order_id=o.id) }}">{{ csrf() }}<input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="action" value="confirm_mobile"><input type="hidden" name="payment_id" value="{{ pending.id }}"><input name="provider_reference" placeholder="Réf. reçue sur le terminal" required class="grow"><button class="btn btn-sm">Confirmer</button></form></details>{% endif %}
+{% endmacro %}

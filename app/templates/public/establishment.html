@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "partials/macros.html" import csrf, est_status %}
+{% block title %}{{ est.name }}{% endblock %}
+{% macro dish(it, entry=None, menu=None) -%}
+  {%- set ok = orderable(it, entry, menu)[0] -%}{%- set left = remaining(it, entry) -%}
+  <a class="dish {{ '' if ok else 'off' }}" href="{{ url_for('public.item', slug=est.slug, item_id=it.id, menu=entry.id if entry else None) }}">
+    <div><strong>{{ it.public.name }}</strong>
+      <div class="small muted">{{ (it.public.description or '')[:90] }}</div>
+      <div class="row" style="gap:.4rem;margin-top:.35rem"><span class="price">{{ unit_price(it, entry) | fcfa }}</span>
+        {% if it.public.unit_label %}<span class="small muted">/ {{ it.public.unit_label }}</span>{% endif %}
+        {% if not ok %}<span class="badge gray">{{ orderable(it, entry, menu)[1] }}</span>{% elif left is not none %}<span class="badge amber">{{ left | qty }} restant(s)</span>{% endif %}</div></div>
+    <div class="pic">{% if it.public.images %}<img src="{{ it.public.images[0] | media }}" alt="" loading="lazy">{% else %}<i class="fa-solid fa-utensils"></i>{% endif %}</div>
+  </a>
+{%- endmacro %}
+{% block content %}
+<section class="est-hero {{ 'has-cover' if est.cover_key }}" style="--c:{{ est.accent or '#e8590c' }};{% if est.cover_key %}background-image:url('{{ est.cover_key | media }}'){% endif %}">
+  <div class="container">
+    <div class="row" style="gap:1rem">
+      {% if est.logo_key %}<img src="{{ est.logo_key | media }}" alt="" style="width:72px;height:72px;border-radius:18px;object-fit:cover;background:#fff">{% endif %}
+      <div class="grow"><h1>{{ est.name }}</h1>
+        <div class="row" style="gap:.5rem">{{ est_status(status[0], status[1]) }}
+          {% if est.rating_count %}<span class="badge" style="background:rgba(255,255,255,.2);color:#fff"><i class="fa-solid fa-star"></i> {{ '%.1f' % est.rating_avg }} · {{ est.rating_count }} avis</span>{% endif %}
+          {% if est.dine_in %}<span class="chip bissap">Sur place</span>{% endif %}{% if est.pickup %}<span class="chip mint">À emporter</span>{% endif %}{% if est.delivery %}<span class="chip sky">Livraison Y-Transit</span>{% endif %}</div></div>
+      {% if current_user %}<form method="post" action="{{ url_for('public.favorite', slug=est.slug) }}">{{ csrf() }}<button class="btn btn-light"><i class="fa-{{ 'solid' if favorite else 'regular' }} fa-heart"></i> {{ 'Favori' if favorite else 'Ajouter aux favoris' }}</button></form>{% endif %}
+    </div>
+    {% if est.description %}<p style="max-width:720px;margin-top:1rem;color:#ffedd5">{{ est.description }}</p>{% endif %}
+  </div>
+</section>
+<div class="container est-layout">
+  <div>
+    {% if not can_order %}<div class="notice warn"><i class="fa-solid fa-circle-info"></i> Commandes indisponibles pour le moment : {{ why }}. Vous pouvez consulter la carte.</div>{% endif %}
+    {% for m, entries in menus %}
+    <div class="menu-of-day" style="margin-top:1rem">
+      <div class="row between"><h2 style="margin:0"><i class="fa-solid fa-calendar-day" style="color:var(--mango)"></i> {{ m.title }}</h2>
+        <span class="small muted">{% if m.available_from %}{{ m.available_from }}–{{ m.available_until }} · {% endif %}jusqu'au {{ m.end_date.strftime('%d/%m') }}</span></div>
+      {% if m.note %}<p class="small muted">{{ m.note }}</p>{% endif %}
+      <div class="dish-list" style="margin-top:.8rem">{% for e, it in entries %}{{ dish(it, e, m) }}{% endfor %}</div>
+    </div>
+    {% endfor %}
+    {% for sec, items in catalog_groups %}
+      <div class="section-title"><h2 style="margin:0">{{ sec.name if sec else 'À la carte' }}</h2></div>
+      <div class="dish-list">{% for it in items %}{{ dish(it) }}{% endfor %}</div>
+    {% else %}{% if not menus %}<div class="empty"><i class="fa-solid fa-utensils"></i><p>La carte n'est pas encore publiée.</p></div>{% endif %}{% endfor %}
+    {% if ratings %}
+    <div class="section-title"><h2 style="margin:0">Avis clients</h2></div>
+    <div class="grid g2">{% for r in ratings %}<div class="card card-body"><div class="row between"><span>{% for i in range(r.score) %}<i class="fa-solid fa-star c-sun"></i>{% endfor %}</span><span class="small muted">{{ r.created_at | dt('%d/%m/%Y') }}</span></div>{% if r.comment %}<p style="margin:.4rem 0 0">{{ r.comment }}</p>{% endif %}</div>{% endfor %}</div>
+    {% endif %}
+  </div>
+  <aside class="stack sticky">
+    <div class="card card-body">
+      <h3><i class="fa-solid fa-basket-shopping" style="color:var(--blue-600)"></i> Mon panier</h3>
+      {% if cart %}<p class="muted small">{{ cart | length }} article(s)</p><a class="btn btn-block" href="{{ url_for('public.cart', slug=est.slug) }}">Voir le panier</a>
+      {% else %}<p class="muted small" style="margin:0">Choisissez un plat pour commencer.</p>{% endif %}
+    </div>
+    <div class="card card-body">
+      <h3>Infos pratiques</h3>
+      <dl class="kv">
+        {% if est.address %}<dt>Adresse</dt><dd>{{ est.address }}</dd>{% endif %}
+        {% if est.show_phone and est.phone %}<dt>Téléphone</dt><dd><a href="tel:{{ est.phone }}">{{ est.phone }}</a></dd>{% endif %}
+        {% if rules.min_order and rules.min_order != '0' %}<dt>Minimum</dt><dd>{{ rules.min_order | fcfa }}</dd>{% endif %}
+        <dt>Préparation</dt><dd>≈ {{ rules.prep_minutes }} min</dd>
+      </dl>
+      <h4 style="margin-top:1rem">Horaires</h4>
+      <dl class="kv small">{% for d in range(7) %}<dt>{{ days[d] }}</dt><dd>{{ hours(est.opening_hours.get(d|string, [])) or 'Fermé' }}</dd>{% endfor %}</dl>
+      {% if rules.conditions %}<p class="small muted" style="margin-top:.8rem">{{ rules.conditions }}</p>{% endif %}
+    </div>
+    <div class="card card-body center"><div class="qr-box" style="margin:auto"><img src="{{ url_for('public.qr', slug=est.slug) }}" alt="QR code de la page"></div>
+      <a class="small" href="{{ url_for('public.qr', slug=est.slug, dl=1) }}">Télécharger le QR code</a></div>
+  </aside>
+</div>
+{% endblock %}

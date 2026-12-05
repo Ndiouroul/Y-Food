@@ -1,0 +1,14 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import page_head, empty, badge %}
+{% from "pro/_macros.html" import ticket_head, lines, act, collect_form %}
+{% block title %}Service{% endblock %}
+{% block main %}
+<div data-refresh="20">
+{% call page_head('Service en salle', 'Commandes prêtes à servir') %}{% endcall %}
+{% if todo %}<div class="board">{% for o in todo %}<div class="ticket mode-dine_in">{{ ticket_head(o, labels, est) }}{{ lines(o) }}
+  <div class="row between"><span class="big-code" style="font-size:1.3rem;letter-spacing:.05em">{{ o.table_label }}</span>{{ badge(o.payment_status) }}</div>
+  {{ act(o, est, 'serve', 'Servie à la table', 'service', 'btn btn-sm btn-success') }}
+  {% if o.payment_status != 'paid' and 'payments.collect' in perms %}{{ collect_form(o, est, 'service') }}{% endif %}</div>{% endfor %}</div>
+{% else %}{{ empty('fa-bell-concierge', 'Aucune commande à servir.') }}{% endif %}
+</div>
+{% endblock %}

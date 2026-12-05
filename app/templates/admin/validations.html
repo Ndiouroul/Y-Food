@@ -1,0 +1,16 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge, empty %}
+{% block title %}Validations IA{% endblock %}
+{% block main %}
+{% call page_head('Validations alimentaires à revoir', 'Score intermédiaire ou moteur indisponible : décision humaine motivée') %}{% endcall %}
+{% if queue %}<div class="board">{% for j in queue %}{% set it = items[j.id] %}<div class="ticket">
+  <div class="row between"><h3>{{ it.name }}</h3><span class="badge amber">score {{ '%.2f' % j.score if j.score is not none else '—' }}</span></div>
+  <div class="small muted">{{ categories[it.category_code].name if it.category_code in categories else it.category_code }} · {{ it.price | fcfa }} · v{{ j.item_version }} · {{ j.engine }}</div>
+  {% if it.images %}<div class="row" style="margin:.5rem 0">{% for k in it.images[:3] %}<img src="{{ k | media }}" alt="" style="width:70px;height:70px;object-fit:cover;border-radius:8px">{% endfor %}</div>{% endif %}
+  <p class="small">{{ it.description[:300] }}</p>
+  {% if j.reasons %}<ul class="small">{% for r in j.reasons %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+  {% if j.last_error %}<div class="notice warn small">{{ j.last_error }}</div>{% endif %}
+  <form class="form" method="post">{{ csrf() }}<input type="hidden" name="job_id" value="{{ j.id }}"><input name="note" placeholder="Motif (obligatoire pour un refus)"><div class="row"><button class="btn btn-sm btn-success" name="decision" value="accept">Publier</button><button class="btn btn-sm btn-danger" name="decision" value="reject">Refuser</button></div></form></div>{% endfor %}</div>
+{% else %}{{ empty('fa-wand-magic-sparkles', 'Aucune fiche à revoir.') }}{% endif %}
+<div class="card" style="margin-top:1rem"><div class="card-head"><h3>Dernières validations</h3></div><div class="table-wrap"><table class="table"><tbody>{% for j in recent %}<tr><td class="small">{{ j.created_at | dt }}</td><td class="mono small">{{ j.item_id }} v{{ j.item_version }}</td><td>{{ j.engine }}</td><td>{{ badge(j.decision or j.status) }}</td><td>{{ '%.2f' % j.score if j.score is not none else '' }}</td><td>{{ j.review_decision }}</td></tr>{% endfor %}</tbody></table></div></div>
+{% endblock %}

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "partials/macros.html" import csrf %}
+{% block title %}{{ item.public.name }} · {{ est.name }}{% endblock %}
+{% block content %}
+<div class="container" style="margin:1.5rem auto 3rem">
+  <a class="small muted" href="{{ url_for('public.establishment', slug=est.slug) }}"><i class="fa-solid fa-arrow-left"></i> {{ est.name }}</a>
+  <div class="grid g2" style="margin-top:1rem;align-items:start">
+    <div class="card" style="overflow:hidden">
+      {% if item.public.images %}<img src="{{ item.public.images[0] | media }}" alt="{{ item.public.name }}" style="width:100%;max-height:420px;object-fit:cover">
+      {% if item.public.images | length > 1 %}<div class="row" style="padding:.6rem">{% for k in item.public.images[1:] %}<img src="{{ k | media }}" alt="" style="width:80px;height:80px;object-fit:cover;border-radius:10px">{% endfor %}</div>{% endif %}
+      {% else %}<div class="dish" style="border:0;grid-template-columns:1fr"><div class="pic" style="width:100%;height:260px;font-size:4rem"><i class="fa-solid fa-utensils"></i></div></div>{% endif %}
+    </div>
+    <div class="card card-body">
+      {% if category %}<span class="chip mango">{{ category.name }}</span>{% endif %}
+      <h1 style="margin-top:.5rem">{{ item.public.name }}</h1>
+      <div class="row"><span class="price" style="font-size:1.5rem;font-weight:800;color:var(--blue-700)">{{ price | fcfa }}</span>
+        {% if item.public.unit_label %}<span class="muted">/ {{ item.public.unit_label }}</span>{% endif %}
+        {% if left is not none %}<span class="badge amber">{{ left | qty }} restant(s)</span>{% endif %}</div>
+      {% if item.public.description %}<p style="margin-top:.8rem">{{ item.public.description | nl2br }}</p>{% endif %}
+      <dl class="kv small">
+        {% if item.public.ingredients %}<dt>Ingrédients</dt><dd>{{ item.public.ingredients }}</dd>{% endif %}
+        {% if item.public.allergens %}<dt>Allergènes</dt><dd>{% for a in item.public.allergens %}<span class="chip bissap">{{ allergens.get(a, a) }}</span> {% endfor %}</dd>{% endif %}
+        {% if item.public.origin %}<dt>Origine déclarée</dt><dd>{{ item.public.origin }}</dd>{% endif %}
+        {% if item.public.storage_info %}<dt>Conservation</dt><dd>{{ item.public.storage_info }}</dd>{% endif %}
+        {% if item.public.packaging %}<dt>Conditionnement</dt><dd>{{ item.public.packaging }}</dd>{% endif %}
+        {% if item.min_order_qty %}<dt>Minimum</dt><dd>{{ item.min_order_qty | qty }}</dd>{% endif %}
+        {% if item.volume_prices %}<dt>Tarifs par volume</dt><dd>{% for v in item.volume_prices %}dès {{ v.min_qty }} : {{ v.price | fcfa }}{{ ' · ' if not loop.last }}{% endfor %}</dd>{% endif %}
+      </dl>
+      <p class="small muted">Informations déclarées par l'établissement et contrôlées par Y-Food avant publication.</p>
+      {% if ok and can_order %}
+      <form class="form" method="post" action="{{ url_for('public.cart', slug=est.slug) }}">{{ csrf() }}
+        <input type="hidden" name="action" value="add"><input type="hidden" name="item_id" value="{{ item.id }}">
+        {% if entry %}<input type="hidden" name="entry_id" value="{{ entry.id }}">{% endif %}
+        {% for group, opts in options %}
+        <div class="field"><label>{{ group.name }} <small class="muted">({% if group.min_choices %}{{ group.min_choices }} min · {% endif %}{{ group.max_choices }} max)</small></label>
+          <div class="grid g2">{% for o in opts %}<label class="opt"><input type="{{ 'radio' if group.max_choices == 1 else 'checkbox' }}" name="options" value="{{ o.id }}" {{ 'required' if group.min_choices and group.max_choices == 1 }}> {{ o.name }}{% if o.price_delta %} <small class="muted">+{{ o.price_delta | fcfa }}</small>{% endif %}</label>{% endfor %}</div></div>
+        {% endfor %}
+        <div class="grid g2"><div class="field"><label for="quantity">Quantité</label><input id="quantity" name="quantity" value="{{ item.min_order_qty | qty if item.min_order_qty else 1 }}" inputmode="decimal" required></div>
+          <div class="field"><label for="notes">Précision (facultatif)</label><input id="notes" name="notes" maxlength="255" placeholder="Sans piment…"></div></div>
+        <button class="btn btn-lg btn-block"><i class="fa-solid fa-basket-shopping"></i> Ajouter au panier</button>
+      </form>
+      {% elif not ok %}<div class="notice warn">{{ why | capitalize }}.</div>
+      {% else %}<div class="notice warn">L'établissement ne prend pas de commande pour le moment.</div>{% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

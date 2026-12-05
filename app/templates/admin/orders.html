@@ -1,0 +1,9 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import page_head, badge, ostatus %}
+{% block title %}Commandes{% endblock %}
+{% block main %}
+{% call page_head('Commandes (supervision)') %}<form method="get" class="row"><input name="q" value="{{ q }}" placeholder="Numéro"><select name="statut"><option value="">Tous</option>{% for k, v in labels.items() %}<option value="{{ k }}" {{ 'selected' if k == status }}>{{ v }}</option>{% endfor %}</select><button class="btn btn-sm">OK</button></form>{% endcall %}
+<div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Commande</th><th>Établissement</th><th>Mode</th><th>Total</th><th>Paiement</th><th>État</th><th>Date</th></tr></thead><tbody>
+{% for o in rows %}<tr><td><a href="{{ url_for('admin.order_page', order_id=o.id) }}"><strong>{{ o.number }}</strong></a></td><td>{{ o.establishment.name }}</td><td>{{ o.mode }}</td><td>{{ o.total | fcfa }}</td><td>{{ badge(o.payment_status) }}</td><td>{{ ostatus(o.status, labels) }}</td><td class="small muted">{{ o.created_at | dt }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

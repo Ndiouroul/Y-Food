@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "partials/macros.html" import empty %}
+{% block title %}Restaurants et commerces alimentaires{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="container">
+    <div>
+      <span class="badge" style="background:rgba(255,255,255,.18);color:#fff"><i class="fa-solid fa-bowl-food"></i> Y-Food · Dakar et alentours</span>
+      <h1 style="margin-top:1rem">Thiéb du jour, pain chaud, jus de bissap… à deux pas de chez vous.</h1>
+      <p class="lead">Des cartes contrôlées, des disponibilités confirmées par l'établissement avant chaque commande, et une livraison suivie par Y-Transit.</p>
+      <form class="hero-search" method="get" action="{{ url_for('public.home') }}#explorer">
+        <input name="q" value="{{ q }}" placeholder="Un plat, un établissement, une spécialité…" aria-label="Rechercher">
+        <button class="btn"><i class="fa-solid fa-magnifying-glass"></i> Chercher</button>
+      </form>
+      <div class="kpis"><div><strong>{{ results | length }}</strong>établissements ouverts au public</div>
+        <div><strong>3</strong>modes : sur place, à emporter, livraison</div></div>
+    </div>
+    <div class="hero-card hide-sm">
+      <div class="steps" style="margin:0 0 1rem"><span class="ok">1 · Commande</span><span class="ok">2 · Confirmée en caisse</span><span class="on">3 · En cuisine</span><span>4 · Remise</span></div>
+      <div class="dish" style="background:rgba(255,255,255,.95)"><div><strong>Thiéboudienne</strong><div class="small muted">Riz, poisson, légumes</div><div class="price">2 500 FCFA</div></div><div class="pic"><i class="fa-solid fa-fish"></i></div></div>
+      <div class="dish" style="background:rgba(255,255,255,.95);margin-top:.6rem"><div><strong>Jus de bissap</strong><div class="small muted">Bouteille 33 cl · 12 restantes</div><div class="price">500 FCFA</div></div><div class="pic"><i class="fa-solid fa-wine-bottle"></i></div></div>
+    </div>
+  </div>
+</section>
+<section class="section" id="explorer"><div class="container">
+  <form class="card card-body row" method="get" style="margin-bottom:1.4rem">
+    <input name="q" value="{{ q }}" placeholder="Rechercher" class="grow">
+    <select name="activite"><option value="">Toutes les activités</option>{% for a in activities %}<option value="{{ a.code }}" {{ 'selected' if a.code == activity }}>{{ a.name }}</option>{% endfor %}</select>
+    <select name="mode"><option value="">Tous les modes</option>{% for k, v in modes.items() %}<option value="{{ k }}" {{ 'selected' if k == mode }}>{{ v }}</option>{% endfor %}</select>
+    <input name="commune" value="{{ commune }}" placeholder="Code commune" style="max-width:150px">
+    <button class="btn"><i class="fa-solid fa-filter"></i> Filtrer</button>
+    {% if searching %}<a class="btn btn-ghost" href="{{ url_for('public.home') }}#explorer">Effacer</a>{% endif %}
+  </form>
+  {% if results %}
+  <div class="est-grid">{% for e in results %}{% include "public/_est_card.html" %}{% endfor %}</div>
+  {% else %}{{ empty('fa-store', 'Aucun établissement ne correspond à votre recherche.') }}{% endif %}
+</div></section>
+<section class="section" style="background:#fff"><div class="container grid g3">
+  <div class="card card-body"><i class="fa-solid fa-shield-halved" style="font-size:1.6rem;color:var(--mint)"></i><h3 style="margin-top:.6rem">Offres contrôlées</h3><p class="muted">Chaque fiche est vérifiée (cohérence alimentaire, prix, unités) avant publication. Une modification importante repasse en contrôle.</p></div>
+  <div class="card card-body"><i class="fa-solid fa-cash-register" style="font-size:1.6rem;color:var(--mango)"></i><h3 style="margin-top:.6rem">Confirmée en caisse</h3><p class="muted">L'établissement confirme les disponibilités. En cas de manque, il vous propose une modification : rien ne change sans votre accord.</p></div>
+  <div class="card card-body"><i class="fa-solid fa-motorcycle" style="font-size:1.6rem;color:var(--sky)"></i><h3 style="margin-top:.6rem">Livré par Y-Transit</h3><p class="muted">Frais de livraison calculés par Y-Transit et affichés avant validation ; suivi de la mission jusqu'à la remise.</p></div>
+</div></section>
+<section class="section"><div class="container card card-body row between" style="background:linear-gradient(135deg,#fff7ed,#fdf2f8)">
+  <div><h2>Vous êtes restaurateur, commerçant ou fournisseur ?</h2><p class="muted" style="margin:0">Caisse, cuisine, service, stocks, approvisionnement entre professionnels et comptabilité : tout votre établissement au même endroit.</p></div>
+  <a class="btn btn-lg" href="{{ url_for('auth.signup', pro=1) }}">Vendre sur Y-Food <i class="fa-solid fa-arrow-right"></i></a>
+</div></section>
+{% endblock %}

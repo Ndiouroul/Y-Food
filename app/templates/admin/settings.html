@@ -1,0 +1,12 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head %}
+{% block title %}Paramètres{% endblock %}
+{% block main %}
+{% call page_head('Paramètres versionnés', 'Seuils de validation, délais, tarifs IA, retrait GPU minimal — chaque publication crée une version') %}{% endcall %}
+<div class="grid g2" style="align-items:start">
+  <form class="card card-body form" method="post">{{ csrf() }}
+    <textarea name="data" rows="24" class="mono" {{ 'readonly' if 'admin' not in user_roles }}>{{ current }}</textarea>
+    {% if 'admin' in user_roles %}<input name="note" placeholder="Motif de la modification" required minlength="5"><button class="btn">Publier une nouvelle version</button>{% endif %}</form>
+  <div class="card"><div class="card-head"><h3>Versions</h3></div><div class="table-wrap"><table class="table"><tbody>{% for v in versions %}<tr><td><strong>v{{ v.version }}</strong>{% if v.active %} <span class="badge green">active</span>{% endif %}</td><td>{{ v.note }}</td><td class="small muted">{{ v.created_at | dt }}</td></tr>{% endfor %}</tbody></table></div></div>
+</div>
+{% endblock %}

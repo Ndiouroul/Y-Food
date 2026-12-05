@@ -1,0 +1,14 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge, empty %}
+{% block title %}Paiements{% endblock %}
+{% block main %}
+{% call page_head('Paiements de la plateforme & retraits GPU', 'Vérification par une personne différente du payeur, référence de transaction obligatoire') %}{% endcall %}
+<div class="card"><div class="card-head"><h3>Abonnements et relevés IA à vérifier</h3></div>
+  {% if pending %}<div class="table-wrap"><table class="table"><tbody>{% for p in pending %}<tr><td class="mono">{{ p.reference }}</td><td>{{ account_names.get(p.account_id, '') }}<div class="small muted">{{ p.purpose }} · {{ users[p.payer_user_id].email if p.payer_user_id in users else '' }}</div></td><td>{{ p.amount | fcfa }} · {{ methods.get(p.method) }}</td><td class="small muted">{{ p.note }}</td>
+    <td><form class="row" method="post">{{ csrf() }}<input type="hidden" name="action" value="confirm"><input type="hidden" name="payment_id" value="{{ p.id }}"><input name="reference" placeholder="Réf. opérateur" required><button class="btn btn-sm">Confirmer</button></form></td></tr>{% endfor %}</tbody></table></div>
+  {% else %}{{ empty('fa-money-bill-wave', 'Aucun paiement en attente.') }}{% endif %}</div>
+<div class="card" style="margin-top:1rem"><div class="card-head"><h3>Retraits de rémunération GPU</h3></div><div class="table-wrap"><table class="table"><tbody>
+  {% for w in withdrawals %}<tr><td>{{ users[w.user_id].email if w.user_id in users else w.user_id }}<div class="small muted">{{ w.created_at | dt }}</div></td><td>{{ w.amount | fcfa }}</td><td>{{ methods.get(w.method, w.method) }} · {{ w.phone }}</td><td>{{ badge(w.status) }}</td>
+    <td>{% if w.status in ('requested', 'transferring') %}<form class="row" method="post">{{ csrf() }}<input type="hidden" name="action" value="withdrawal"><input type="hidden" name="withdrawal_id" value="{{ w.id }}"><input name="receipt" placeholder="N° de reçu"><input name="note" placeholder="Note"><button class="btn btn-sm btn-success" name="outcome" value="completed">Payé</button><button class="btn btn-sm btn-outline" name="outcome" value="failed">Échec / refus</button></form>{% else %}<span class="mono small">{{ w.receipt_number }}</span>{% endif %}</td></tr>
+  {% else %}<tr><td class="muted">Aucun retrait.</td></tr>{% endfor %}</tbody></table></div></div>
+{% endblock %}

@@ -1,0 +1,48 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge, ostatus %}
+{% from "pro/_macros.html" import lines, act, reason_form, collect_form %}
+{% block title %}Commande {{ order.number }}{% endblock %}
+{% block main %}
+{% call page_head('Commande ' ~ order.number, order.customer_name ~ ' · ' ~ order.customer_phone, url_for('pro.orders_list', est_id=est.id)) %}{{ ostatus(order.status, labels) }}{% endcall %}
+<div class="grid g2" style="align-items:start">
+  <div class="stack">
+    <div class="card card-body"><h3>Contenu (instantané figé à la commande)</h3>{{ lines(order) }}
+      <dl class="kv"><dt>Produits</dt><dd>{{ order.subtotal | fcfa }}</dd><dt>Frais de service</dt><dd>{{ order.service_fee | fcfa }}</dd><dt>Livraison Y-Transit</dt><dd>{{ order.delivery_fee | fcfa }}</dd><dt>Total</dt><dd>{{ order.total | fcfa }}</dd>
+        <dt>Paiement</dt><dd>{{ {'online': 'Mobile en ligne', 'at_counter': 'Caisse', 'on_pickup': 'Au retrait', 'on_delivery': 'À la livraison'}[order.payment_mode] }} · {{ badge(order.payment_status) }}</dd>
+        <dt>Version</dt><dd>{{ order.version }} (confirmée : {{ order.confirmed_version or '—' }})</dd></dl>
+      {% if order.mode == 'delivery' %}<p class="small"><strong>Livraison :</strong> {{ order.delivery_address.address }} ({{ order.delivery_address.commune_code }}) — {{ order.delivery_address.recipient_name }} {{ order.delivery_address.recipient_phone }}</p>{% endif %}
+      {% if order.incident_reason %}<div class="notice danger">Incident : {{ order.incident_reason }}</div>{% endif %}
+      {% if order.cancel_reason %}<div class="notice">Annulation : {{ order.cancel_reason }}</div>{% endif %}
+      {% if order.reject_reason %}<div class="notice">Refus : {{ order.reject_reason }}</div>{% endif %}
+    </div>
+    <div class="card card-body"><h3>Actions</h3>
+      {% if order.status == 'incident' and 'orders.cancel' in perms %}
+        <form class="form" method="post" action="{{ url_for('pro.order_action', est_id=est.id, order_id=order.id) }}">{{ csrf() }}<input type="hidden" name="action" value="resolve">
+          <input name="note" placeholder="Résolution" required minlength="5"><div class="row"><button class="btn btn-sm" name="resolution" value="resume">Reprendre ({{ labels.get(order.status_before_incident, '—') }})</button><button class="btn btn-sm btn-danger" name="resolution" value="cancel">Annuler la commande</button></div></form>
+      {% elif order.status not in ('served', 'collected', 'delivered', 'cancelled', 'rejected') %}
+        {% if 'orders.cancel' in perms %}{{ reason_form(order, est, 'cancel', 'Annuler avec motif', 'detail') }}{% endif %}
+        {{ reason_form(order, est, 'incident', 'Déclarer un incident', 'detail') }}
+      {% endif %}
+      {% if 'payments.collect' in perms and order.payment_status in ('unpaid', 'pending') and order.status not in ('cancelled', 'rejected', 'awaiting_customer_confirmation') %}{{ collect_form(order, est, 'detail') }}{% endif %}
+      {% if order.payment_status == 'collected_by_transit' and 'payments.collect' in perms %}
+        <details class="inline"><summary class="small">Rapprocher le reversement Y-Transit</summary><form class="row" method="post" action="{{ url_for('pro.order_action', est_id=est.id, order_id=order.id) }}">{{ csrf() }}<input type="hidden" name="action" value="cod_remitted"><select name="method"><option value="bank">Virement</option><option value="wave">Wave</option><option value="orange_money">Orange Money</option><option value="cash">Espèces</option></select><input name="reference" placeholder="Référence" required><button class="btn btn-sm">OK</button></form></details>{% endif %}
+    </div>
+    <div class="card"><div class="card-head"><h3>Paiements</h3></div><div class="table-wrap"><table class="table"><tbody>
+      {% for p in pays %}<tr><td class="mono small">{{ p.reference }}<div class="muted">{{ methods.get(p.method, p.method) }} · {{ p.confirmation_source }}</div></td><td>{{ p.amount | fcfa }}{% if p.refunded_amount %}<div class="small muted">remb. {{ p.refunded_amount | fcfa }}</div>{% endif %}</td><td>{{ badge(p.status) }}</td>
+        <td>{% if p.status in ('confirmed', 'partially_refunded') and 'payments.refund' in perms and p.method != 'cod' %}<details class="inline"><summary class="small">Rembourser</summary><form class="form" method="post" action="{{ url_for('pro.order_action', est_id=est.id, order_id=order.id) }}">{{ csrf() }}<input type="hidden" name="action" value="refund"><input type="hidden" name="payment_id" value="{{ p.id }}"><input type="hidden" name="idem" value="{{ idem }}-{{ loop.index }}"><input name="amount" value="{{ p.amount - p.refunded_amount }}" required><input name="reason" placeholder="Justification" required minlength="5"><button class="btn btn-sm btn-danger">Rembourser</button></form></details>{% endif %}</td></tr>
+      {% else %}<tr><td class="muted">Aucun paiement.</td></tr>{% endfor %}</tbody></table></div></div>
+  </div>
+  <div class="stack">
+    {% if mission %}<div class="card card-body"><h3>Mission Y-Transit</h3>
+      <dl class="kv"><dt>Mission</dt><dd>{{ mission.external_number or 'non transmise' }}</dd><dt>État</dt><dd>{{ badge(mission.status) }} {{ mission_labels.get(mission.status) }}</dd>
+        <dt>Code de collecte</dt><dd class="big-code" style="font-size:1.1rem">{{ mission.pickup_code or '—' }}</dd><dt>Livreur</dt><dd>{{ mission.courier.display_name if mission.courier and mission.courier.display_name else '—' }}</dd>
+        <dt>Frais</dt><dd>{{ mission.fee | fcfa }}</dd>{% if mission.cod_amount %}<dt>À collecter</dt><dd>{{ mission.cod_amount | fcfa }} {{ badge('received') if mission.cod_remitted }}</dd>{% endif %}</dl>
+      {% if order.status in ('handoff_to_transit', 'delivering') %}{{ act(order, est, 'transit_handoff', 'Remise au livreur effectuée', 'detail', 'btn btn-sm btn-outline') }}{% endif %}
+      {% if transit_events %}<details class="inline" style="margin-top:.6rem"><summary class="small">Événements reçus ({{ transit_events | length }})</summary><ul class="small">{% for e in transit_events %}<li>{{ e.received_at | dt }} · {{ e.event_type }} {{ e.status }} {{ '✓' if e.applied else '' }} {{ e.note }}</li>{% endfor %}</ul></details>{% endif %}</div>{% endif %}
+    <div class="card"><div class="card-head"><h3>Historique</h3></div><ul class="timeline" style="padding:0 1rem">
+      {% for e in events %}<li><i class="fa-solid fa-circle" style="color:var(--blue-400);font-size:.55rem;margin-top:.45rem"></i><div><strong>{{ labels.get(e.to_status, e.to_status) }}</strong><div class="small muted">{{ e.created_at | dt }} · {{ e.actor_type }}{% if e.workstation %} ({{ e.workstation }}){% endif %}{% if e.reason %} · {{ e.reason }}{% endif %}</div></div></li>{% endfor %}</ul></div>
+    {% if handoffs %}<div class="card card-body"><h3>Remises</h3>{% for h in handoffs %}<div class="small">{{ h.created_at | dt }} · {{ h.kind }} {{ h.details }}</div>{% endfor %}</div>{% endif %}
+    {% if rating %}<div class="card card-body"><h3>Avis client</h3><p>{{ rating.score }}/5{% if rating.accuracy %} · disponibilités {{ rating.accuracy }}/5{% endif %}</p>{% if rating.comment %}<p class="muted">{{ rating.comment }}</p>{% endif %}</div>{% endif %}
+  </div>
+</div>
+{% endblock %}

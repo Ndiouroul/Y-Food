@@ -1,0 +1,23 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import page_head, stat %}
+{% block title %}Statistiques{% endblock %}
+{% block main %}
+{% call page_head('Statistiques', s.days ~ ' derniers jours') %}<form method="get"><select name="jours" data-autosubmit>{% for d in (7, 30, 90, 365) %}<option value="{{ d }}" {{ 'selected' if d == s.days }}>{{ d }} jours</option>{% endfor %}</select></form>{% endcall %}
+<div class="grid g4">
+  {{ stat('Commandes', s.orders, 'fa-receipt', s.completed ~ ' remises · annulation ' ~ s.cancel_rate ~ ' %') }}
+  {{ stat('Ventes', s.revenue | fcfa, 'fa-coins', 'panier moyen ' ~ (s.average_basket | fcfa)) }}
+  {{ stat('Visites', s.totals.page_view, 'fa-eye', ('conversion ' ~ s.conversion ~ ' %') if s.conversion is not none else '') }}
+  {{ stat('Note', s.rating_avg or '—', 'fa-star', s.rating_count ~ ' avis · fiabilité ' ~ (s.accuracy_avg or '—')) }}
+</div>
+<div class="grid g3" style="margin-top:1rem">
+  {{ stat('Délai de prise en charge', (s.check_delay ~ ' min') if s.check_delay is not none else '—', 'fa-cash-register') }}
+  {{ stat('Durée de préparation', (s.prep_delay ~ ' min') if s.prep_delay is not none else '—', 'fa-fire-burner') }}
+  {{ stat('Délai total', (s.total_delay ~ ' min') if s.total_delay is not none else '—', 'fa-stopwatch') }}
+</div>
+<div class="grid g2" style="margin-top:1rem;align-items:start">
+  <div class="card"><div class="card-head"><h3>Produits les plus vendus</h3></div><div class="table-wrap"><table class="table"><tbody>{% for t in s.top_items %}<tr><td>{{ t.name }}</td><td class="right">{{ t.quantity | qty }}</td><td class="right">{{ t.amount | fcfa }}</td></tr>{% else %}<tr><td class="muted">Aucune vente.</td></tr>{% endfor %}</tbody></table></div></div>
+  <div class="card card-body"><h3>Fréquentation</h3><dl class="kv">{% for k, v in metrics.items() %}<dt>{{ v }}</dt><dd>{{ s.totals[k] }}</dd>{% endfor %}</dl>
+    <h4 style="margin-top:1rem">Modes</h4><dl class="kv">{% for k, v in modes.items() %}<dt>{{ v }}</dt><dd>{{ s.by_mode.get(k, 0) }}</dd>{% endfor %}</dl></div>
+</div>
+<div class="card" style="margin-top:1rem"><div class="card-head"><h3>Avis récents</h3></div><div class="table-wrap"><table class="table"><tbody>{% for r in ratings %}<tr><td>{{ r.score }}/5{% if r.accuracy %} · dispo {{ r.accuracy }}/5{% endif %}</td><td>{{ r.comment }}</td><td class="small muted">{{ r.created_at | dt }}</td></tr>{% else %}<tr><td class="muted">Aucun avis.</td></tr>{% endfor %}</tbody></table></div></div>
+{% endblock %}

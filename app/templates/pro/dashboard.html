@@ -1,0 +1,28 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import page_head, est_status, stat %}
+{% block title %}{{ est.name }}{% endblock %}
+{% block main %}
+{% call page_head(est.name, 'Tableau de bord') %}{{ est_status(status[0], status[1]) }}{% if est.status == 'published' %}<a class="btn btn-sm btn-ghost" href="{{ url_for('public.establishment', slug=est.slug) }}"><i class="fa-solid fa-arrow-up-right-from-square"></i> Page publique</a>{% endif %}{% endcall %}
+{% if issues %}<div class="notice warn"><strong>Avant publication :</strong> {{ issues | join(' ') }} <a href="{{ url_for('pro.settings', est_id=est.id) }}">Compléter</a></div>{% endif %}
+{% if est.account.qualification_status != 'qualified' %}<div class="notice" style="margin-top:.6rem">Qualification alimentaire du compte : {{ est.account.qualification_status }}. Les commandes s'ouvrent après qualification.</div>{% endif %}
+{% if 'orders.view' in perms %}
+<div class="grid g4" style="margin-top:1rem">
+  {{ stat('À vérifier en caisse', (counts.get('received', 0) + counts.get('availability_check', 0)), 'fa-cash-register') }}
+  {{ stat('En cuisine', (counts.get('confirmed', 0) + counts.get('in_preparation', 0)), 'fa-fire-burner') }}
+  {{ stat('À remettre', (counts.get('awaiting_service', 0) + counts.get('ready_for_pickup', 0) + counts.get('handoff_to_transit', 0) + counts.get('delivering', 0)), 'fa-bell-concierge') }}
+  {{ stat('Incidents', counts.get('incident', 0), 'fa-triangle-exclamation') }}
+</div>{% endif %}
+<h2 style="margin-top:1.4rem">Mes postes</h2>
+<div class="grid g4">
+  {% for ep, perm, icon, label, color in [('pro.cashier', 'orders.check', 'fa-cash-register', 'Caisse', '#e8590c'), ('pro.kitchen', 'kitchen.prepare', 'fa-fire-burner', 'Cuisine', '#be185d'), ('pro.service', 'service.serve', 'fa-bell-concierge', 'Service', '#7c3aed'), ('pro.pickup', 'pickup.handoff', 'fa-bag-shopping', 'Retrait', '#10b981'), ('pro.deliveries', 'transit.supervise', 'fa-motorcycle', 'Livraisons', '#0ea5e9'), ('pro.catalog_page', 'availability.update', 'fa-utensils', 'Disponibilités', '#f59e0b'), ('pro.stock', 'stock.manage', 'fa-boxes-stacked', 'Stocks', '#475569')] if perm in perms %}
+  <a class="card card-body" href="{{ url_for(ep, est_id=est.id) }}" style="border-top:4px solid {{ color }}"><i class="fa-solid {{ icon }}" style="font-size:1.5rem;color:{{ color }}"></i><h3 style="margin:.5rem 0 0">{{ label }}</h3></a>
+  {% endfor %}
+</div>
+<div class="grid g2" style="margin-top:1.4rem;align-items:start">
+  {% if low or expiring %}<div class="card card-body"><h3><i class="fa-solid fa-triangle-exclamation" style="color:var(--mango)"></i> Stocks</h3>
+    {% for i in low %}<div class="row between small"><span>{{ i.name }}</span><span class="badge amber">{{ i.stock | qty }} {{ i.unit }}</span></div>{% endfor %}
+    {% for lot, ing in expiring %}<div class="row between small"><span>{{ ing.name }} · lot {{ lot.code }}</span><span class="badge red">péremption {{ lot.expiry_date.strftime('%d/%m') }}</span></div>{% endfor %}</div>{% endif %}
+  {% if stats %}<div class="card card-body"><h3>7 derniers jours</h3><dl class="kv"><dt>Commandes</dt><dd>{{ stats.orders }} ({{ stats.completed }} remises)</dd><dt>Ventes</dt><dd>{{ stats.revenue | fcfa }}</dd><dt>Panier moyen</dt><dd>{{ stats.average_basket | fcfa }}</dd><dt>Visites</dt><dd>{{ stats.totals.page_view }}</dd><dt>Note</dt><dd>{{ stats.rating_avg or '—' }}</dd></dl>
+    <a class="small" href="{{ url_for('pro.statistics', est_id=est.id) }}">Toutes les statistiques</a></div>{% endif %}
+</div>
+{% endblock %}

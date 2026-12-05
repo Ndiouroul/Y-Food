@@ -1,0 +1,11 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import page_head, empty, badge, ostatus %}
+{% block title %}Commandes{% endblock %}
+{% block main %}
+{% call page_head('Commandes', 'Historique et recherche') %}{% endcall %}
+<form class="card card-body row" method="get" style="margin-bottom:1rem"><input name="q" value="{{ q }}" placeholder="Numéro, nom, table" class="grow">
+  <select name="statut"><option value="">Tous les états</option>{% for k, v in labels.items() %}<option value="{{ k }}" {{ 'selected' if k == status }}>{{ v }}</option>{% endfor %}</select><button class="btn btn-sm">Filtrer</button></form>
+{% if rows %}<div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Commande</th><th>Client</th><th>Mode</th><th>Total</th><th>Paiement</th><th>État</th><th>Date</th></tr></thead><tbody>
+{% for o in rows %}<tr><td><a href="{{ url_for('pro.order_detail', est_id=est.id, order_id=o.id) }}"><strong>{{ o.number }}</strong></a></td><td>{{ o.customer_name }}</td><td>{{ {'dine_in': 'Sur place', 'pickup': 'Retrait', 'delivery': 'Livraison'}[o.mode] }}{% if o.table_label %} · {{ o.table_label }}{% endif %}</td><td>{{ o.total | fcfa }}</td><td>{{ badge(o.payment_status) }}</td><td>{{ ostatus(o.status, labels) }}</td><td class="small muted">{{ o.created_at | dt }}</td></tr>{% endfor %}
+</tbody></table></div></div>{% else %}{{ empty('fa-receipt', 'Aucune commande.') }}{% endif %}
+{% endblock %}

@@ -1,0 +1,34 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, empty, badge %}
+{% from "pro/_macros.html" import ticket_head, lines, act, reason_form, collect_form %}
+{% block title %}Caisse{% endblock %}
+{% block main %}
+<div data-refresh="20">
+{% call page_head('Caisse', 'Contrôle des disponibilités, propositions, encaissements') %}<span class="badge">{{ queue | length }} à traiter</span>{% endcall %}
+{% if queue %}<div class="board">{% for o in queue %}
+  <div class="ticket mode-{{ o.mode }}">
+    {{ ticket_head(o, labels, est) }}
+    {{ lines(o) }}
+    <div class="row between"><strong>{{ o.total | fcfa }}</strong>{{ badge(o.payment_status) }}</div>
+    {% if o.status == 'awaiting_customer_confirmation' %}
+      <div class="notice warn small">Proposition envoyée — en attente du client{% if proposals[o.id] %} jusqu'à {{ proposals[o.id].expires_at | dt('%H:%M') }}{% endif %}.</div>
+    {% else %}
+    <div class="row" style="margin-top:.6rem">
+      {% if o.status == 'received' %}{{ act(o, est, 'start_check', 'Prendre en charge', 'caisse', 'btn btn-sm btn-outline') }}{% endif %}
+      {{ act(o, est, 'confirm', 'Tout est disponible', 'caisse', 'btn btn-sm btn-success') }}
+    </div>
+    <details class="inline" style="margin-top:.5rem"><summary class="small">Proposer une modification</summary>
+      <form class="form" method="post" action="{{ url_for('pro.order_action', est_id=est.id, order_id=o.id) }}">{{ csrf() }}<input type="hidden" name="back" value="caisse"><input type="hidden" name="action" value="propose">
+        {% for l in o.lines if l.status in ('pending', 'confirmed') %}<div class="field"><label>{{ l.name }} × {{ l.quantity | qty }}</label>
+          <div class="row"><select name="action_{{ l.id }}"><option value="keep">Garder</option><option value="remove">Retirer</option><option value="quantity">Réduire</option><option value="replace">Remplacer</option></select>
+            <input name="qty_{{ l.id }}" placeholder="Qté" style="width:70px"><select name="replace_{{ l.id }}"><option value="">Remplacement…</option>{% for r in replacements %}<option value="{{ r.id }}">{{ r.public.name }} ({{ r.price | fcfa }})</option>{% endfor %}</select></div></div>{% endfor %}
+        <input name="message" placeholder="Message au client" maxlength="500"><button class="btn btn-sm">Envoyer la proposition</button></form></details>
+    {{ reason_form(o, est, 'reject', 'Refuser la commande', 'caisse') }}
+    {% endif %}
+  </div>{% endfor %}</div>
+{% else %}{{ empty('fa-mug-hot', 'Aucune commande à vérifier.') }}{% endif %}
+<h2 style="margin-top:1.6rem">À encaisser</h2>
+{% if to_collect %}<div class="board">{% for o in to_collect %}<div class="ticket mode-{{ o.mode }}">{{ ticket_head(o, labels, est) }}<div class="row between" style="margin:.5rem 0"><strong>{{ o.total | fcfa }}</strong>{{ badge(o.payment_status) }}</div>{{ collect_form(o, est, 'caisse', pending[o.id]) }}</div>{% endfor %}</div>
+{% else %}<p class="muted">Rien à encaisser.</p>{% endif %}
+</div>
+{% endblock %}

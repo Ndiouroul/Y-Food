@@ -1,0 +1,31 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge, empty %}
+{% block title %}Stocks{% endblock %}
+{% block main %}
+{% call page_head('Stocks', 'Ingrédients, mouvements, lots et inventaires — le stock réel est distinct de la disponibilité commerciale') %}
+  <form method="post">{{ csrf() }}<input type="hidden" name="action" value="count"><button class="btn btn-sm btn-outline"><i class="fa-solid fa-clipboard-list"></i> Démarrer un inventaire</button></form>{% endcall %}
+{% if low %}<div class="notice warn">Stock bas : {% for i in low %}{{ i.name }} ({{ i.stock | qty }} {{ units[i.unit] }}){{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+{% if expiring %}<div class="notice danger" style="margin-top:.5rem">Péremption proche : {% for lot, ing in expiring %}{{ ing.name }} lot {{ lot.code }} ({{ lot.expiry_date.strftime('%d/%m') }}){{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+<div class="grid g2" style="margin-top:1rem;align-items:start">
+  <div class="card"><div class="card-head"><h3>Ingrédients</h3></div>
+    {% if ingredients %}<div class="table-wrap"><table class="table"><thead><tr><th>Ingrédient</th><th class="right">Stock</th><th class="right">Coût moyen</th><th></th></tr></thead><tbody>
+    {% for i in ingredients %}<tr><td><a href="?ing={{ i.id }}"><strong>{{ i.name }}</strong></a>{% if not i.active %} <span class="badge gray">inactif</span>{% endif %}{% if i.track_lots %} <span class="badge sky">lots</span>{% endif %}
+        {% if lots.get(i.id) %}<div class="small muted">{% for l in lots[i.id] %}{{ l.code }} : {{ l.quantity_remaining | qty }}{% if l.expiry_date %} (→ {{ l.expiry_date.strftime('%d/%m') }}){% endif %}{{ ' · ' if not loop.last }}{% endfor %}</div>{% endif %}</td>
+      <td class="right nowrap"><strong style="color:{{ 'var(--red)' if i.alert_threshold and i.stock <= i.alert_threshold else 'inherit' }}">{{ i.stock | qty }}</strong> {{ units[i.unit] }}</td><td class="right small">{{ i.avg_cost | fcfa }}/{{ units[i.unit] }}</td>
+      <td><details class="inline"><summary class="small">Modifier</summary><form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="ingredient"><input type="hidden" name="ingredient_id" value="{{ i.id }}"><input name="name" value="{{ i.name }}"><select name="unit">{% for k, v in units.items() %}<option value="{{ k }}" {{ 'selected' if k == i.unit }}>{{ v }}</option>{% endfor %}</select><input name="alert_threshold" value="{{ i.alert_threshold | qty }}" placeholder="Seuil"><label class="opt"><input type="checkbox" name="track_lots" value="1" {{ 'checked' if i.track_lots }}> Lots et dates</label><select name="active"><option value="1">Actif</option><option value="0" {{ 'selected' if not i.active }}>Inactif</option></select><button class="btn btn-sm">OK</button></form></details></td></tr>{% endfor %}
+    </tbody></table></div>{% else %}{{ empty('fa-boxes-stacked', 'Aucun ingrédient.') }}{% endif %}
+    <div class="card-body"><form class="row" method="post">{{ csrf() }}<input type="hidden" name="action" value="ingredient"><input name="name" placeholder="Nouvel ingrédient" required class="grow"><select name="unit">{% for k, v in units.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select><input name="alert_threshold" placeholder="Seuil" style="width:80px"><label class="opt"><input type="checkbox" name="track_lots" value="1"> lots</label><button class="btn btn-sm">Ajouter</button></form></div></div>
+  <div class="stack">
+    <form class="card card-body form" method="post">{{ csrf() }}<input type="hidden" name="action" value="movement"><input type="hidden" name="idem" value="{{ idem }}"><h3>Mouvement de stock</h3>
+      <div class="grid g2"><select name="ingredient_id" required>{% for i in ingredients if i.active %}<option value="{{ i.id }}">{{ i.name }}</option>{% endfor %}</select>
+        <select name="kind">{% for k in manual %}<option value="{{ k }}">{{ kinds[k] }}</option>{% endfor %}</select>
+        <input name="quantity" placeholder="Quantité" required><select name="unit"><option value="">unité de l'ingrédient</option>{% for k, v in units.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+        <input name="unit_cost" placeholder="Coût unitaire (entrée)"><input name="reason" placeholder="Motif (obligatoire pour perte, casse, périmé)"></div>
+      <button class="btn btn-sm">Enregistrer</button></form>
+    <div class="card"><div class="card-head"><h3>Inventaires</h3></div><div class="table-wrap"><table class="table"><tbody>{% for c in counts %}<tr><td><a href="{{ url_for('pro.inventory_count', est_id=est.id, count_id=c.id) }}">{{ c.created_at | dt }}</a></td><td>{{ badge(c.status) }}</td><td class="small muted">{{ c.note }}</td></tr>{% else %}<tr><td class="muted">Aucun inventaire.</td></tr>{% endfor %}</tbody></table></div></div>
+  </div>
+</div>
+<div class="card" style="margin-top:1rem"><div class="card-head"><h3>Historique des mouvements</h3></div><div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Ingrédient</th><th>Type</th><th class="right">Quantité</th><th class="right">Solde</th><th>Motif</th></tr></thead><tbody>
+  {% for m in history %}<tr><td class="small nowrap">{{ m.created_at | dt }}</td><td>{{ names[m.ingredient_id].name if m.ingredient_id in names else '' }}</td><td>{{ kinds.get(m.kind, m.kind) }}</td><td class="right" style="color:{{ 'var(--green)' if m.quantity > 0 else 'var(--red)' }}">{{ '+' if m.quantity > 0 }}{{ m.quantity | qty }}</td><td class="right">{{ m.balance_after | qty }}</td><td class="small muted">{{ m.reason }}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">Aucun mouvement.</td></tr>{% endfor %}</tbody></table></div></div>
+{% endblock %}
