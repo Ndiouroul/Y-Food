@@ -5,7 +5,7 @@ from messaging.event_router import RouterEventKafkaFlask
 
 
 def run_multi_topic_consumer(socket):
-    # Récupération dynamique du broker (redpanda_broker:9092 dans Docker ou localhost:19092 en local)
+    # Récupération dynamique du broker (yfood-redpanda:9092 dans Docker ou localhost:19092 en local)
     bootstrap_servers = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:19092")
 
     conf = {

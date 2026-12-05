@@ -2,51 +2,61 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport"
-          content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <link rel="stylesheet" href="{{url_for('static', filename='dist/output.css')}}">
+    <link rel="stylesheet" href="{{url_for('static', filename='css/yfood-pages.css')}}">
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <meta http-equiv="X-UA-Compatible" content="ie=edge">
     <link rel="icon" type="image/x-icon" href="{{ url_for('main.serve_storage_file', folder='images', filename='local_1.svg') }}">
-    <title>Recuperation mot de passe</title>
+    <title>Mot de passe oublié — Y-Food</title>
 </head>
-<body class="min-h-screen w-full text-white">
+<body class="yf-auth-page">
 
    {% include 'includes/navbar.html'%}
 
-    <main class="flex w-full min-h-screen pt-[50px]">
+    <main class="yf-auth-shell">
+        <section class="yf-auth-panel yf-auth-panel-form">
+            <div class="yf-card yf-card-narrow">
+                <div class="yf-card-header">
+                    <span class="yf-eyebrow" style="background:#fff7ed;color:#c2410c;border-color:#fed7aa;">Sécurité du compte</span>
+                    <h2>Mot de passe oublié</h2>
+                    <p>Saisissez votre adresse email. Nous vous enverrons un lien pour réinitialiser votre mot de passe.</p>
+                </div>
 
-        <div class="w-1/2 flex items-center justify-center p-8">
-            <div class="w-full max-w-md bg-blue-500 backdrop-blur-lg rounded-3xl p-8 shadow-2xl border border-white/20">
-                <h2 class="text-2xl font-bold mb-6 text-center">Recuperation de mot de passe</h2>
-                <form id="form-login" action="#" method="POST" class="space-y-4">
-                    <div>
-                        <label class="block text-blue-100 text-sm font-medium mb-1">E-mail</label>
-                        <input type="email" name="email" placeholder="Votre adresse mail" class="w-full px-4 py-2 rounded-xl bg-white/20 border border-white/10 text-white placeholder-blue-200 focus:outline-none focus:ring-2 focus:ring-blue-300">
+                <form id="form-reset-request" class="yf-form">
+                    <div class="yf-field">
+                        <label for="email">Email</label>
+                        <input type="email" id="email" name="email" required placeholder="Votre adresse email" class="yf-input">
                     </div>
 
-                    <div id="bloc-loader-send_link_recovery" class="top-3 flex w-full h-0 flex items-center justify-center relative">
+                    <div id="bloc-loader-send_link_recovery" class="yf-alert-wrap">
                         <span id="loader" class="hidden absolute inset-0 flex items-center justify-center transition-all duration-300">
-                            <span class="w-8 h-8 border-4 border-white border-dashed rounded-full animate-spin"></span>
+                            <span class="w-8 h-8 border-4 border-orange-400 border-dashed rounded-full animate-spin"></span>
                         </span>
-
-                        <p id="alerte-send-link-recovery" class="hidden text-[13px] text-sm text-center font-bold italic px-7 py-1 rounded-full shadow-sm animate-pulse border border-red-100">
-                        </p>
+                        <p id="alerte-send-link-recovery" class="yf-alert hidden"></p>
                     </div>
-                    <button type="submit" class="w-full py-3 mt-6 bg-blue-600 hover:bg-blue-700 rounded-xl transition-all shadow-lg">Valider</button>
+
+                    <button type="submit" class="yf-btn-primary">Envoyer le lien</button>
+                    <div class="yf-links center">
+                        <a href="{{ url_for('main.login') }}">Retour à la connexion</a>
+                    </div>
                 </form>
             </div>
-        </div>
+        </section>
 
-        <div class="w-1/2 flex flex-col items-center justify-center p-12 text-center bg-blue-500 rounded-[5rem_0_0_5rem]">
-            <h1 class="text-5xl font-extrabold mb-6">Bienvenue sur YShops</h1>
-            <p class="text-xl text-blue-100 max-w-lg">
-                La solution ultime pour gérer votre boutique en ligne avec élégance et performance.
-            </p>
-        </div>
-
+        <section class="yf-auth-panel yf-auth-panel-side">
+            <div class="yf-auth-side-inner">
+                <span class="yf-eyebrow">Réinitialisation</span>
+                <h1>Récupérez l'accès à <span>votre compte</span>.</h1>
+                <p>Un lien sécurisé vous sera envoyé par email pour choisir un nouveau mot de passe.</p>
+                <div class="yf-side-list">
+                    <div class="yf-side-item"><div class="ico"><i class="fas fa-paper-plane"></i></div><p>Recevez un lien de réinitialisation par email.</p></div>
+                    <div class="yf-side-item"><div class="ico"><i class="fas fa-lock"></i></div><p>Définissez un nouveau mot de passe en toute sécurité.</p></div>
+                </div>
+            </div>
+        </section>
     </main>
 
     <script type="module" src="{{ url_for('static', filename='js/password/send-link-recovery.js') }}"></script>

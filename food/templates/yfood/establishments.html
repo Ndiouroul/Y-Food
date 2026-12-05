@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='dist/output.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/yfood-pages.css') }}">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link rel="icon" type="image/x-icon" href="{{ url_for('main.serve_storage_file', folder='images', filename='local_1.svg') }}">
+  <title>Établissements — Y-Food</title>
+  <style>
+    .yf-page-wrap{max-width:1160px;margin:0 auto;padding:32px 22px 60px;}
+    .yf-top{display:flex;justify-content:space-between;gap:20px;align-items:end;margin-bottom:24px;flex-wrap:wrap;}
+    .yf-top h1{margin:0;color:var(--yf-navy);font-size:2rem;}
+    .yf-top p{margin:6px 0 0;color:var(--yf-muted);}
+    .yf-grid-2{display:grid;grid-template-columns:1.1fr .9fr;gap:24px;}
+    .yf-list{display:grid;gap:16px;}
+    .yf-est-card{background:#fff;border:1px solid var(--yf-line);border-radius:16px;padding:20px;box-shadow:0 10px 24px rgba(2,29,74,.04);}
+    .yf-est-card h3{margin:0 0 6px;color:var(--yf-navy);font-size:1.1rem;}
+    .yf-est-card p{margin:0;color:var(--yf-muted);line-height:1.6;font-size:.92rem;}
+    .yf-meta{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;}
+    .yf-badge{background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;padding:4px 10px;border-radius:999px;font-size:.76rem;font-weight:700;}
+    .yf-link{color:var(--yf-orange-dark);font-weight:700;text-decoration:none;}
+    .yf-link:hover{text-decoration:underline;}
+    @media(max-width:900px){.yf-grid-2{grid-template-columns:1fr;}}
+  </style>
+</head>
+<body class="yf-auth-page">
+  {% include 'includes/navbar.html' %}
+  <main style="margin-top:50px;min-height:calc(100vh - 50px);background:#fbfcfe;">
+    <section style="background:radial-gradient(circle at 85% 10%, #0b3272 0%, #021d4a 60%);color:#fff;padding:42px 0;">
+      <div class="yf-page-wrap" style="padding-top:0;padding-bottom:0;">
+        <span class="yf-eyebrow">Y-Food</span>
+        <h1 style="font-size:clamp(2rem,4vw,3rem);margin:14px 0 10px;">Établissements alimentaires</h1>
+        <p style="color:#cbd5e1;max-width:720px;line-height:1.7;">Créez la page de votre établissement, publiez votre catalogue/menu et recevez des commandes.</p>
+      </div>
+    </section>
+
+    <div class="yf-page-wrap">
+      <div class="yf-grid-2">
+        <div>
+          <div class="yf-top">
+            <div>
+              <h2 style="margin:0;color:var(--yf-navy);font-size:1.5rem;">Établissements enregistrés</h2>
+              <p>Pages publiques disponibles sur Y-Food.</p>
+            </div>
+          </div>
+          <div class="yf-list" id="est-list">
+            {% for e in establishments %}
+            <article class="yf-est-card">
+              <div style="display:flex;justify-content:space-between;gap:12px;align-items:start;">
+                <div>
+                  <h3>{{ e.name }}</h3>
+                  <p>{{ e.description or "Aucune description pour le moment." }}</p>
+                </div>
+                <span class="yf-badge">{{ e.type }}</span>
+              </div>
+              <div class="yf-meta">
+                {% if e.city %}<span class="yf-badge" style="background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe;">{{ e.city }}</span>{% endif %}
+                {% if e.delivery_enabled %}<span class="yf-badge">Livraison</span>{% endif %}
+                {% if e.pickup_enabled %}<span class="yf-badge">Retrait</span>{% endif %}
+                {% if e.onsite_enabled %}<span class="yf-badge">Sur place</span>{% endif %}
+              </div>
+              <div style="margin-top:14px;display:flex;gap:14px;flex-wrap:wrap;">
+                <a class="yf-link" href="{{ url_for('main.yfood_establishment_public_page', slug=e.slug) }}">Voir la page publique →</a>
+                <span style="color:#64748b;font-size:.85rem;">ID: {{ e.id }}</span>
+              </div>
+            </article>
+            {% else %}
+            <div class="yf-est-card">
+              <h3>Aucun établissement pour le moment</h3>
+              <p>Créez le premier établissement Y-Food avec le formulaire.</p>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div>
+          <div class="yf-card" style="max-width:none;">
+            <div class="yf-card-header">
+              <span class="yf-eyebrow" style="background:#fff7ed;color:#c2410c;border-color:#fed7aa;">Espace pro</span>
+              <h2 style="font-size:1.6rem;">Créer un établissement</h2>
+              <p>Renseignez les informations de base de votre structure alimentaire.</p>
+            </div>
+            <form id="form-establishment" class="yf-form">
+              <div class="yf-field">
+                <label>Nom commercial <span class="req">*</span></label>
+                <input class="yf-input" name="name" required placeholder="Ex: Chez Awa">
+              </div>
+              <div class="yf-field">
+                <label>Type d'activité <span class="req">*</span></label>
+                <select class="yf-input" name="type" required>
+                  <option value="">Choisir...</option>
+                  <option>Restaurant traditionnel</option>
+                  <option>Fast-food / Restauration rapide</option>
+                  <option>Vente de plats à emporter</option>
+                  <option>Traiteur / Événementiel</option>
+                  <option>Boulangerie / Pâtisserie</option>
+                  <option>Café / Salon de thé</option>
+                  <option>Cantine / Restauration collective</option>
+                  <option>Épicerie / Commerce alimentaire</option>
+                  <option>Grossiste / Fournisseur alimentaire</option>
+                  <option>Producteur / Transformateur alimentaire</option>
+                </select>
+              </div>
+              <div class="yf-field">
+                <label>Description</label>
+                <textarea class="yf-input" name="description" rows="3" placeholder="Spécialités, ambiance, informations utiles..."></textarea>
+              </div>
+              <div class="yf-form-grid two">
+                <div class="yf-field">
+                  <label>Ville</label>
+                  <input class="yf-input" name="city" placeholder="Ville">
+                </div>
+                <div class="yf-field">
+                  <label>Téléphone</label>
+                  <input class="yf-input" name="phone" placeholder="Contact">
+                </div>
+              </div>
+              <div class="yf-field">
+                <label>Adresse</label>
+                <input class="yf-input" name="address" placeholder="Adresse / point de vente">
+              </div>
+              <div class="yf-check"><input type="checkbox" name="onsite_enabled" checked><label style="margin:0">Consommation sur place</label></div>
+              <div class="yf-check"><input type="checkbox" name="pickup_enabled" checked><label style="margin:0">Retrait</label></div>
+              <div class="yf-check"><input type="checkbox" name="delivery_enabled"><label style="margin:0">Livraison (via Y-Transit)</label></div>
+              <div id="est-alert" class="yf-alert hidden"></div>
+              <button type="submit" class="yf-btn-primary">Créer l'établissement</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const form = document.getElementById('form-establishment');
+    const alertBox = document.getElementById('est-alert');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      alertBox.className = 'yf-alert hidden';
+      alertBox.textContent = '';
+      const fd = new FormData(form);
+      const payload = Object.fromEntries(fd.entries());
+      payload.onsite_enabled = fd.get('onsite_enabled') === 'on';
+      payload.pickup_enabled = fd.get('pickup_enabled') === 'on';
+      payload.delivery_enabled = fd.get('delivery_enabled') === 'on';
+      try {
+        const res = await fetch('/api/yfood/establishments', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', 'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content},
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        alertBox.classList.remove('hidden');
+        if (data.success) {
+          alertBox.classList.add('is-success');
+          alertBox.textContent = data.message || 'Établissement créé.';
+          setTimeout(() => window.location.reload(), 800);
+        } else {
+          alertBox.classList.add('is-error');
+          alertBox.textContent = data.message || 'Erreur.';
+        }
+      } catch (err) {
+        alertBox.classList.remove('hidden');
+        alertBox.classList.add('is-error');
+        alertBox.textContent = 'Erreur réseau.';
+      }
+    });
+  </script>
+</body>
+</html>

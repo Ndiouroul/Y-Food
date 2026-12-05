@@ -1,14 +1,11 @@
-from routes.routes import route_blueprint
+from routes.routes import route_blueprint, register_login_routes, register_auth_routes, register_yfood_routes
 
 
 def init_routes(app):
     """
-    Enregistre le blueprint et initialise les services tiers
-    comme le limiter de débit (Rate Limiter).
+    Enregistre le blueprint et branche les contrôleurs.
     """
-    # Si tu utilises Flask-Limiter, décommente les lignes suivantes :
-    # from .routes import limiter
-    # limiter.init_app(flask_app)
-
+    register_auth_routes()
+    register_login_routes()
+    register_yfood_routes()
     app.register_blueprint(route_blueprint)
-

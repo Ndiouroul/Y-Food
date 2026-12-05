@@ -1,12 +1,13 @@
-
+name: yfood
 
 services:
 
   # --- COUCHE SEEDING & INITIALISATION ---
-  bootstrap:
+  yfood-bootstrap:
     build:
       context: .
       dockerfile: dockerfiles/Dockerfile.bootstrap
+    container_name: yfood-bootstrap
     restart: "no"
     volumes:
       - ./bootstrap:/app
@@ -14,26 +15,29 @@ services:
     env_file:
       - .env
     environment:
-      KAFKA_BOOTSTRAP_SERVERS: redpanda_broker:9092
-      POSTGRES_HOST: postgres
-      ARANGO_HOST: http://arango:8529
-      SEAWEED_ENDPOINT: http://seaweedfs:8333
+      KAFKA_BOOTSTRAP_SERVERS: yfood-redpanda:9092
+      POSTGRES_HOST: yfood-postgres
+      ARANGO_HOST: http://yfood-arango:8529
+      SEAWEED_ENDPOINT: http://yfood-seaweedfs:8333
+      REDIS_HOST: yfood-redis
     depends_on:
-      postgres:
+      yfood-postgres:
         condition: service_healthy
-      arango:
+      yfood-arango:
         condition: service_started
-      redpanda:
+      yfood-redpanda:
         condition: service_started
-      seaweedfs:
+      yfood-seaweedfs:
         condition: service_healthy
+    networks:
+      - yfood-network
 
   # --- COUCHE API INTERFACE ---
-  food:
+  yfood-api:
     build:
       context: .
       dockerfile: dockerfiles/Dockerfile.interface
-    container_name: food_app
+    container_name: yfood-api
     restart: unless-stopped
     ports:
       - "5004:5000"
@@ -43,112 +47,92 @@ services:
     env_file:
       - .env
     environment:
-      KAFKA_BOOTSTRAP_SERVERS: redpanda_broker:9092
-      POSTGRES_HOST: postgres
-      ARANGO_HOST: http://arango:8529
+      KAFKA_BOOTSTRAP_SERVERS: yfood-redpanda:9092
+      POSTGRES_HOST: yfood-postgres
+      ARANGO_HOST: http://yfood-arango:8529
+      SEAWEED_ENDPOINT: http://yfood-seaweedfs:8333
+      REDIS_HOST: yfood-redis
     command: gunicorn --worker-class gthread --workers 1 --threads 100 -b 0.0.0.0:5000 main_flask_food:app
     depends_on:
-      postgres:
+      yfood-postgres:
         condition: service_healthy
-      arango:
+      yfood-arango:
         condition: service_started
-      redpanda:
+      yfood-redpanda:
         condition: service_started
-      seaweedfs:
+      yfood-seaweedfs:
         condition: service_healthy
-
-
-  delivery:
-    build:
-      context: .
-      dockerfile: dockerfiles/Dockerfile.interface
-    container_name: delivery_app
-    restart: unless-stopped
-    expose:
-      - "5001"
-    volumes:
-      - ./delivery:/app
-      - ./delivery/storage:/app/storage
-    env_file:
-      - .env
-    environment:
-      KAFKA_BOOTSTRAP_SERVERS: redpanda_broker:9092
-      POSTGRES_HOST: postgres
-      ARANGO_HOST: http://arango:8529
-    command: gunicorn --worker-class gthread --workers 1 --threads 100 -b 0.0.0.0:5001 main_flask_delivery:app
-    depends_on:
-      postgres:
-        condition: service_healthy
-      arango:
-        condition: service_started
-      redpanda:
-        condition: service_started
-      seaweedfs:
-        condition: service_healthy
-
+    networks:
+      - yfood-network
 
   # --- COUCHE TRAITEMENT TEMPS RÉEL ---
-  processing:
+  yfood-processing:
     build:
       context: .
       dockerfile: dockerfiles/Dockerfile.processing
-    container_name: dash_processing
+    container_name: yfood-processing
     restart: unless-stopped
     command: python main_processing.py
     volumes:
       - ./processing:/app
-      - processing_data:/app/processed_files
+      - yfood_processing_data:/app/processed_files
     env_file:
       - .env
     ports:
       - "5316:05314"
     environment:
-      KAFKA_BOOTSTRAP_SERVERS: redpanda_broker:9092
-      POSTGRES_HOST: postgres
-      ARANGO_HOST: http://arango:8529
-      SEAWEED_ENDPOINT: http://seaweedfs:8333
+      KAFKA_BOOTSTRAP_SERVERS: yfood-redpanda:9092
+      POSTGRES_HOST: yfood-postgres
+      ARANGO_HOST: http://yfood-arango:8529
+      SEAWEED_ENDPOINT: http://yfood-seaweedfs:8333
+      REDIS_HOST: yfood-redis
     depends_on:
-      postgres:
+      yfood-postgres:
         condition: service_healthy
-      arango:
+      yfood-arango:
         condition: service_started
-      redpanda:
+      yfood-redpanda:
         condition: service_started
-      seaweedfs:
+      yfood-seaweedfs:
         condition: service_healthy
-
+    networks:
+      - yfood-network
 
   # --- COUCHE BASES DE DONNÉES ---
-  postgres:
+  yfood-postgres:
     image: timescale/timescaledb:latest-pg16
-    container_name: postgres_db
+    container_name: yfood-postgres
     restart: unless-stopped
     env_file:
       - .env
     ports:
       - "5433:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/handler
+      - yfood_postgres_data:/var/lib/postgresql/handler
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
       interval: 5s
       timeout: 5s
       retries: 5
+    networks:
+      - yfood-network
 
-  arango:
+  yfood-arango:
     image: arangodb:3.12.5
-    container_name: arango_db
+    container_name: yfood-arango
     restart: unless-stopped
     environment:
       ARANGO_ROOT_PASSWORD: ${ARANGO_ROOT_PASSWORD}
     ports:
       - "8530:8529"
     volumes:
-      - arango_data:/var/lib/arangodb3
+      - yfood_arango_data:/var/lib/arangodb3
+    networks:
+      - yfood-network
 
-
-  seaweedfs:
+  yfood-seaweedfs:
     image: chrislusf/seaweedfs:latest
+    container_name: yfood-seaweedfs
     command:
       - server
       - -s3
@@ -161,7 +145,7 @@ services:
       - "9334:9333"
       - "8894:8888"
     volumes:
-      - seaweed_data:/data
+      - yfood_seaweedfs_data:/data
       - ./seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9333/cluster/status >/dev/null 2>&1"]
@@ -169,28 +153,30 @@ services:
       timeout: 5s
       retries: 20
       start_period: 15s
+    networks:
+      - yfood-network
 
-
-  redis:
+  yfood-redis:
     image: redis:7-alpine
-    container_name: redis_server
+    container_name: yfood-redis
     restart: unless-stopped
     command: redis-server --requirepass ${REDIS_PASSWORD}
     ports:
       - "6379:6379"
     volumes:
-      - redis_data:/handler
+      - yfood_redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
-
+    networks:
+      - yfood-network
 
   # --- COUCHE BUS D'ÉVÉNEMENTS (REDPANDA) ---
-  redpanda:
+  yfood-redpanda:
     image: docker.redpanda.com/redpandadata/redpanda:latest
-    container_name: redpanda_broker
+    container_name: yfood-redpanda
     restart: unless-stopped
     command:
       - redpanda
@@ -201,19 +187,24 @@ services:
       - --kafka-addr
       - internal://0.0.0.0:9092,external://0.0.0.0:19092
       - --advertise-kafka-addr
-      - internal://redpanda_broker:9092,external://localhost:19092
+      - internal://yfood-redpanda:9092,external://localhost:19092
     ports:
       - "19092:19092"
     volumes:
-      - redpanda_data:/var/lib/redpanda
-
-
+      - yfood_redpanda_data:/var/lib/redpanda
+    networks:
+      - yfood-network
 
 # --- VOLUMES NOMMÉS (PERSISTANTS) ---
 volumes:
-  postgres_data:
-  arango_data:
-  seaweed_data:
-  redpanda_data:
-  redis_data:
-  processing_data:
+  yfood_postgres_data:
+  yfood_arango_data:
+  yfood_seaweedfs_data:
+  yfood_redpanda_data:
+  yfood_redis_data:
+  yfood_processing_data:
+
+networks:
+  yfood-network:
+    name: yfood-network
+    driver: bridge

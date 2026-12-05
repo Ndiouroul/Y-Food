@@ -10,10 +10,18 @@
             <span>Accueil</span>
             <span class="absolute bottom-0 left-0 w-0 h-[2px] bg-blue-700 transition-all duration-300 group-hover:w-full"></span>
         </a>
+        <a href="{{ url_for('main.yfood_establishments_page') }}" class="relative font-bold px-2 py-1 text-blue-700 text-[14px] transition-all duration-300 hover:text-blue-900 group">
+            <span>Établissements</span>
+            <span class="absolute bottom-0 left-0 w-0 h-[2px] bg-blue-700 transition-all duration-300 group-hover:w-full"></span>
+        </a>
 
         {% if session.pseudo %}
             <a href="{{ url_for('main.dashboard') }}" class="relative font-bold px-2 py-1 text-blue-700 text-[14px] transition-all duration-300 hover:text-blue-900 group">
                 <span>Dashboard</span>
+                <span class="absolute bottom-0 left-0 w-0 h-[2px] bg-blue-700 transition-all duration-300 group-hover:w-full"></span>
+            </a>
+            <a href="{{ url_for('main.yfood_orders_page') }}" class="relative font-bold px-2 py-1 text-blue-700 text-[14px] transition-all duration-300 hover:text-blue-900 group">
+                <span>Commandes</span>
                 <span class="absolute bottom-0 left-0 w-0 h-[2px] bg-blue-700 transition-all duration-300 group-hover:w-full"></span>
             </a>
             <div class="flex items-center cursor-pointer text-green-700 wave-pulse">

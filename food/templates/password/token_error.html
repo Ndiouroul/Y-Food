@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <link rel="stylesheet" href="{{url_for('static', filename='dist/output.css')}}">
+    <link rel="stylesheet" href="{{url_for('static', filename='css/yfood-pages.css')}}">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="icon" type="image/x-icon" href="{{ url_for('main.serve_storage_file', folder='images', filename='local_1.svg') }}">
+    <title>{{ title or "Lien invalide" }} — Y-Food</title>
+</head>
+<body class="yf-auth-page">
+   {% include 'includes/navbar.html'%}
+    <main class="yf-auth-shell" style="grid-template-columns: 1fr;">
+        <section class="yf-auth-panel yf-auth-panel-form" style="min-height: calc(100vh - 50px);">
+            <div class="yf-card yf-error-card">
+                <div class="yf-error-icon">⚠️</div>
+                <h1>{{ title or "Lien invalide" }}</h1>
+                <p>{{ message }}</p>
+                <div class="yf-actions-col">
+                    <a href="{{ url_for('main.signup') }}" class="yf-btn-orange-link">Recommencer l'inscription</a>
+                    <a href="{{ url_for('main.send_link_recovery') }}" class="yf-btn-outline">Demander un nouveau lien mot de passe</a>
+                    <a href="{{ url_for('main.login') }}" style="color:var(--yf-navy-2);font-weight:600;text-decoration:none;">Retour à la connexion</a>
+                </div>
+            </div>
+        </section>
+    </main>
+</body>
+</html>

@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='dist/output.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/yfood-pages.css') }}">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link rel="icon" type="image/x-icon" href="{{ url_for('main.serve_storage_file', folder='images', filename='local_1.svg') }}">
+  <title>{{ establishment.name }} — Y-Food</title>
+  <style>
+    .wrap{max-width:1160px;margin:0 auto;padding:28px 22px 60px;}
+    .hero{background:radial-gradient(circle at 85% 10%, #0b3272 0%, #021d4a 60%);color:#fff;padding:44px 0;margin-top:50px;}
+    .hero h1{margin:14px 0 10px;font-size:clamp(2rem,4vw,3rem);}
+    .hero p{color:#cbd5e1;max-width:760px;line-height:1.7;}
+    .meta{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;}
+    .badge{background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;padding:5px 12px;border-radius:999px;font-size:.78rem;font-weight:700;}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;}
+    .item{background:#fff;border:1px solid var(--yf-line);border-radius:16px;padding:20px;}
+    .item h3{margin:0 0 6px;color:var(--yf-navy);}
+    .item p{margin:0;color:var(--yf-muted);font-size:.92rem;line-height:1.6;}
+    .price{color:var(--yf-orange-dark);font-weight:800;margin-top:10px;}
+    .section-title{color:var(--yf-navy);font-size:1.5rem;margin:0 0 8px;}
+    .muted{color:var(--yf-muted);}
+    .two{display:grid;grid-template-columns:1.2fr .8fr;gap:24px;align-items:start;}
+    @media(max-width:900px){.two{grid-template-columns:1fr;}}
+  </style>
+</head>
+<body class="yf-auth-page">
+  {% include 'includes/navbar.html' %}
+  <section class="hero">
+    <div class="wrap" style="padding-top:0;padding-bottom:0;">
+      <span class="yf-eyebrow">{{ establishment.type }}</span>
+      <h1>{{ establishment.name }}</h1>
+      <p>{{ establishment.description or "Découvrez les offres alimentaires disponibles." }}</p>
+      <div class="meta">
+        {% if establishment.city %}<span class="badge" style="background:rgba(255,255,255,.12);color:#fde68a;border-color:rgba(253,230,138,.3);">{{ establishment.city }}</span>{% endif %}
+        {% if establishment.address %}<span class="badge" style="background:rgba(255,255,255,.12);color:#e2e8f0;border-color:rgba(226,232,240,.25);">{{ establishment.address }}</span>{% endif %}
+        {% if establishment.onsite_enabled %}<span class="badge">Sur place</span>{% endif %}
+        {% if establishment.pickup_enabled %}<span class="badge">Retrait</span>{% endif %}
+        {% if establishment.delivery_enabled %}<span class="badge">Livraison (Y-Transit)</span>{% endif %}
+      </div>
+    </div>
+  </section>
+
+  <div class="wrap">
+    <div class="two">
+      <div>
+        <h2 class="section-title">Catalogue / Carte</h2>
+        <p class="muted" style="margin-bottom:18px;">Produits et plats publiés par l'établissement.</p>
+        <div class="grid">
+          {% for item in catalog %}
+          <article class="item">
+            <div style="display:flex;justify-content:space-between;gap:10px;align-items:start;">
+              <h3>{{ item.name }}</h3>
+              <span class="badge" style="font-size:.72rem;">{{ item.category }}</span>
+            </div>
+            <p>{{ item.description or "Sans description." }}</p>
+            <div class="price">{{ item.price }} {{ item.currency }}</div>
+            <div style="margin-top:10px;font-size:.82rem;color:#64748b;">
+              Statut: <strong>{{ item.availability_status }}</strong>
+              {% if item.prep_time_minutes %} · {{ item.prep_time_minutes }} min{% endif %}
+            </div>
+            <button class="yf-btn-primary" style="margin-top:14px;padding:10px 14px;font-size:.9rem;" onclick="addToOrder('{{ item.id }}', '{{ item.name|e }}', {{ item.price }})" {% if item.availability_status not in ['available','limited'] %}disabled{% endif %}>Ajouter à la commande</button>
+          </article>
+          {% else %}
+          <div class="item"><h3>Aucun article au catalogue</h3><p>Ajoutez des articles via l'API ou l'espace de gestion.</p></div>
+          {% endfor %}
+        </div>
+
+        <h2 class="section-title" style="margin-top:34px;">Menu du jour / offres</h2>
+        <p class="muted" style="margin-bottom:18px;">Articles publiés comme offre du jour.</p>
+        <div class="grid">
+          {% for item in menu_items %}
+          <article class="item">
+            <div style="display:flex;justify-content:space-between;gap:10px;align-items:start;">
+              <h3>{{ item.name }}</h3>
+              <span class="badge" style="font-size:.72rem;">Menu du jour</span>
+            </div>
+            <p>{{ item.description or "Sans description." }}</p>
+            <div class="price">{{ item.price }} {{ item.currency }}</div>
+            <button class="yf-btn-primary" style="margin-top:14px;padding:10px 14px;font-size:.9rem;" onclick="addToOrder('{{ item.id }}', '{{ item.name|e }}', {{ item.price }})" {% if item.availability_status not in ['available','limited'] %}disabled{% endif %}>Ajouter à la commande</button>
+          </article>
+          {% else %}
+          <div class="item"><h3>Aucun menu du jour publié</h3><p>Les offres du jour apparaîtront ici.</p></div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div>
+        <div class="yf-card" style="max-width:none;position:sticky;top:70px;">
+          <div class="yf-card-header">
+            <span class="yf-eyebrow" style="background:#fff7ed;color:#c2410c;border-color:#fed7aa;">Commande</span>
+            <h2 style="font-size:1.5rem;">Passer commande</h2>
+            <p>La commande sera envoyée à l'établissement pour vérification des disponibilités (caisse).</p>
+          </div>
+          <div id="cart-lines" style="display:grid;gap:10px;margin-bottom:14px;"></div>
+          <div style="display:flex;justify-content:space-between;font-weight:800;color:var(--yf-navy);margin-bottom:16px;">
+            <span>Total</span><span id="cart-total">0</span> <span>{{ (catalog[0].currency if catalog else (menu_items[0].currency if menu_items else 'XOF')) }}</span>
+          </div>
+          <form id="order-form" class="yf-form" style="gap:12px;">
+            <input type="hidden" id="establishment_id" value="{{ establishment.id }}">
+            <div class="yf-field"><label>Nom</label><input class="yf-input" name="customer_name" placeholder="Votre nom"></div>
+            <div class="yf-field"><label>Téléphone</label><input class="yf-input" name="customer_phone" placeholder="Téléphone"></div>
+            <div class="yf-field"><label>Mode de réception</label>
+              <select class="yf-input" name="reception_mode" id="reception_mode">
+                {% if establishment.onsite_enabled %}<option value="onsite">Sur place</option>{% endif %}
+                {% if establishment.pickup_enabled %}<option value="pickup">Retrait</option>{% endif %}
+                {% if establishment.delivery_enabled %}<option value="delivery">Livraison</option>{% endif %}
+              </select>
+            </div>
+            <div class="yf-field" id="address-wrap" style="display:none;"><label>Adresse de livraison</label><input class="yf-input" name="customer_address" placeholder="Adresse"></div>
+            <div class="yf-field"><label>Note</label><textarea class="yf-input" name="notes" rows="2" placeholder="Instructions..."></textarea></div>
+            <div id="order-alert" class="yf-alert hidden"></div>
+            <button type="submit" class="yf-btn-primary">Envoyer la commande</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const cart = [];
+    function renderCart() {
+      const wrap = document.getElementById('cart-lines');
+      wrap.innerHTML = '';
+      let total = 0;
+      cart.forEach((l, idx) => {
+        total += l.unit_price * l.quantity;
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;justify-content:space-between;gap:8px;align-items:center;background:#fbfcfe;border:1px solid #e2e8f0;padding:10px 12px;border-radius:10px;';
+        row.innerHTML = `<div><div style="font-weight:700;color:#14213d;">${l.item_name}</div><div style="font-size:.82rem;color:#64748b;">${l.quantity} x ${l.unit_price}</div></div><button type="button" style="color:#dc2626;font-weight:700;" onclick="removeLine(${idx})">Retirer</button>`;
+        wrap.appendChild(row);
+      });
+      document.getElementById('cart-total').textContent = total.toFixed(2);
+    }
+    function addToOrder(id, name, price) {
+      const found = cart.find(x => x.food_item_id === id);
+      if (found) found.quantity += 1; else cart.push({food_item_id:id,item_name:name,unit_price:Number(price),quantity:1,options:[]});
+      renderCart();
+    }
+    function removeLine(i){ cart.splice(i,1); renderCart(); }
+    window.addToOrder = addToOrder; window.removeLine = removeLine;
+    const mode = document.getElementById('reception_mode');
+    const addrWrap = document.getElementById('address-wrap');
+    function toggleAddr(){ addrWrap.style.display = mode.value === 'delivery' ? 'block' : 'none'; }
+    mode.addEventListener('change', toggleAddr); toggleAddr();
+
+    document.getElementById('order-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const alertBox = document.getElementById('order-alert');
+      alertBox.className = 'yf-alert hidden'; alertBox.textContent='';
+      if (!cart.length) { alertBox.classList.remove('hidden'); alertBox.classList.add('is-error'); alertBox.textContent='Ajoutez au moins un article.'; return; }
+      const fd = new FormData(e.target);
+      const payload = Object.fromEntries(fd.entries());
+      payload.establishment_id = Number(document.getElementById('establishment_id').value);
+      payload.lines = cart;
+      try {
+        const res = await fetch('/api/yfood/orders', {method:'POST', headers:{'Content-Type':'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]').content}, body: JSON.stringify(payload)});
+        const data = await res.json();
+        alertBox.classList.remove('hidden');
+        if (data.success) {
+          alertBox.classList.add('is-success');
+          alertBox.textContent = (data.message || 'Commande créée.') + ' N° ' + (data.order?.id || '');
+          cart.splice(0, cart.length); renderCart(); e.target.reset(); toggleAddr();
+        } else {
+          alertBox.classList.add('is-error'); alertBox.textContent = data.message || 'Erreur.';
+        }
+      } catch(err) {
+        alertBox.classList.remove('hidden'); alertBox.classList.add('is-error'); alertBox.textContent='Erreur réseau.';
+      }
+    });
+  </script>
+</body>
+</html>

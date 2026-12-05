@@ -49,3 +49,20 @@ class AdapterSignupPostgres(PortPostgresSignup):
         except Exception as e:
             print(f"Erreur : {e}")
             raise DomainException(f"Erreur checking user : {e}")
+
+    def get_by_email(self, email):
+        query = "SELECT * FROM users WHERE email = %s LIMIT 1"
+        try:
+            return self.executor.fetch_one(query, (email,), self.conn)
+        except Exception as e:
+            print(f"Erreur get_by_email : {e}")
+            raise DomainException(f"Erreur récupération utilisateur : {e}")
+
+    def update_password_by_email(self, email, hashed_password):
+        query = "UPDATE users SET password = %s WHERE email = %s"
+        try:
+            self.executor.fetch(query, (hashed_password, email), self.conn)
+            return True
+        except Exception as e:
+            print(f"Erreur update_password_by_email : {e}")
+            raise DomainException(f"Erreur mise à jour mot de passe : {e}")

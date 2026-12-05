@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='dist/output.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/yfood-pages.css') }}">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link rel="icon" type="image/x-icon" href="{{ url_for('main.serve_storage_file', folder='images', filename='local_1.svg') }}">
+  <title>Commandes — Y-Food</title>
+  <style>
+    .wrap{max-width:1200px;margin:0 auto;padding:28px 22px 60px;}
+    .hero{background:radial-gradient(circle at 85% 10%, #0b3272 0%, #021d4a 60%);color:#fff;padding:40px 0;margin-top:50px;}
+    .order{background:#fff;border:1px solid var(--yf-line);border-radius:16px;padding:20px;margin-bottom:16px;}
+    .row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start;}
+    .status{background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;padding:5px 10px;border-radius:999px;font-size:.76rem;font-weight:800;}
+    .muted{color:var(--yf-muted);font-size:.9rem;}
+    .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;}
+    .btn{padding:9px 12px;border-radius:9px;border:1px solid #cfd8e3;background:#fff;color:var(--yf-navy);font-weight:700;cursor:pointer;font-size:.82rem;}
+    .btn:hover{border-color:#fdba74;color:#c2410c;background:#fffaf5;}
+    .btn.primary{background:var(--yf-orange);color:#fff;border-color:var(--yf-orange);}
+    .btn.primary:hover{background:var(--yf-orange-dark);}
+    .lines{margin-top:12px;border-top:1px solid #edf2f7;padding-top:12px;display:grid;gap:6px;}
+    .line{display:flex;justify-content:space-between;gap:10px;font-size:.9rem;color:#334155;}
+    .toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:18px;}
+  </style>
+</head>
+<body class="yf-auth-page">
+  {% include 'includes/navbar.html' %}
+  <section class="hero">
+    <div class="wrap" style="padding-top:0;padding-bottom:0;">
+      <span class="yf-eyebrow">Opérations</span>
+      <h1 style="margin:14px 0 10px;font-size:clamp(2rem,4vw,3rem);">Suivi des commandes</h1>
+      <p style="color:#cbd5e1;max-width:760px;line-height:1.7;">Caisse, cuisine, service/retrait et remise à Y-Transit : suivez les états de commande.</p>
+    </div>
+  </section>
+
+  <div class="wrap">
+    <div class="toolbar">
+      <form method="get" action="{{ url_for('main.yfood_orders_page') }}" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <label style="font-weight:700;color:var(--yf-navy);">Établissement</label>
+        <select name="establishment_id" class="yf-input" style="min-width:260px;">
+          <option value="">Tous</option>
+          {% for e in establishments %}
+          <option value="{{ e.id }}" {% if selected_establishment_id == e.id %}selected{% endif %}>{{ e.name }}</option>
+          {% endfor %}
+        </select>
+        <button class="btn primary" type="submit">Filtrer</button>
+      </form>
+      <button class="btn" onclick="window.location.reload()">Actualiser</button>
+    </div>
+
+    <div id="orders-alert" class="yf-alert hidden" style="margin-bottom:16px;"></div>
+
+    {% for o in orders %}
+    <article class="order" id="order-{{ o.id }}">
+      <div class="row">
+        <div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+            <h3 style="margin:0;color:var(--yf-navy);font-size:1.1rem;">Commande #{{ o.id }}</h3>
+            <span class="status" id="status-{{ o.id }}">{{ o.status }}</span>
+          </div>
+          <p class="muted" style="margin:6px 0 0;">
+            Établissement #{{ o.establishment_id }} · {{ o.reception_mode }} · {{ o.total_amount }} {{ o.currency }}
+            {% if o.customer_name %} · {{ o.customer_name }}{% endif %}
+            {% if o.customer_phone %} · {{ o.customer_phone }}{% endif %}
+          </p>
+          {% if o.customer_address %}<p class="muted" style="margin:4px 0 0;">Adresse: {{ o.customer_address }}</p>{% endif %}
+          {% if o.notes %}<p class="muted" style="margin:4px 0 0;">Note: {{ o.notes }}</p>{% endif %}
+        </div>
+        <div class="muted" style="text-align:right;">
+          <div>Créée: {{ o.created_at }}</div>
+        </div>
+      </div>
+
+      <div class="btns">
+        <button class="btn" onclick="setStatus('{{ o.id }}', 'availability_check')">Caisse: vérification</button>
+        <button class="btn" onclick="setStatus('{{ o.id }}', 'confirmed')">Caisse: confirmer</button>
+        <button class="btn" onclick="setStatus('{{ o.id }}', 'rejected')">Caisse: refuser</button>
+        <button class="btn" onclick="setStatus('{{ o.id }}', 'in_preparation')">Cuisine: en préparation</button>
+        <button class="btn" onclick="setStatus('{{ o.id }}', 'preparation_completed')">Cuisine: prête</button>
+        <button class="btn" onclick="setStatus('{{ o.id }}', 'ready_for_pickup')">Prête au retrait</button>
+        <button class="btn" onclick="setStatus('{{ o.id }}', 'served')">Servie / remise</button>
+        <button class="btn primary" onclick="handoffTransit('{{ o.id }}')">Remettre à Y-Transit</button>
+        <button class="btn" onclick="setStatus('{{ o.id }}', 'cancelled')">Annuler</button>
+      </div>
+    </article>
+    {% else %}
+    <div class="order">
+      <h3 style="margin:0;color:var(--yf-navy);">Aucune commande</h3>
+      <p class="muted" style="margin:8px 0 0;">Les commandes créées depuis la page d'un établissement apparaîtront ici.</p>
+    </div>
+    {% endfor %}
+  </div>
+
+  <script>
+    const alertBox = document.getElementById('orders-alert');
+    function showAlert(msg, ok) {
+      alertBox.className = 'yf-alert ' + (ok ? 'is-success' : 'is-error');
+      alertBox.textContent = msg;
+      setTimeout(() => { alertBox.className = 'yf-alert hidden'; }, 2500);
+    }
+    async function setStatus(orderId, status) {
+      try {
+        const res = await fetch(`/api/yfood/orders/${orderId}/status`, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]').content},
+          body: JSON.stringify({status})
+        });
+        const data = await res.json();
+        if (data.success) {
+          document.getElementById(`status-${orderId}`).textContent = data.order.status;
+          showAlert('Statut mis à jour: ' + data.order.status, true);
+        } else {
+          showAlert(data.message || 'Erreur', false);
+        }
+      } catch (e) { showAlert('Erreur réseau', false); }
+    }
+    async function handoffTransit(orderId) {
+      try {
+        const res = await fetch(`/api/yfood/orders/${orderId}/delivery-mission`, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]').content}
+        });
+        const data = await res.json();
+        if (data.success) {
+          showAlert(data.message || 'Mission créée', true);
+          setTimeout(() => window.location.reload(), 700);
+        } else {
+          showAlert(data.message || 'Erreur', false);
+        }
+      } catch (e) { showAlert('Erreur réseau', false); }
+    }
+  </script>
+</body>
+</html>
