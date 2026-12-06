@@ -164,7 +164,7 @@ services:
     <<: *hardening
     image: y-food/app:dev
     command: ["gunicorn", "--workers", "2", "-b", "0.0.0.0:8000", "yfood.accounting.app:create_app()"]
-    env_file: [.env]
+    # Uniquement ses propres variables : aucun secret applicatif ou historique du .env.
     environment: *acc-env
     networks: [backend, accounting]
     healthcheck:
@@ -179,7 +179,7 @@ services:
     <<: *hardening
     image: y-food/app:dev
     command: ["python", "-m", "yfood.accounting.worker"]
-    env_file: [.env]
+    # Uniquement ses propres variables : aucun secret applicatif ou historique du .env.
     environment: *acc-env
     networks: [backend, accounting]
     healthcheck: {disable: true}

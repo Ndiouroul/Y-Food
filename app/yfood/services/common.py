@@ -50,7 +50,7 @@ def _jsonable(value):
     return str(value)
 
 
-def emit(event_type, entity_id="", **payload):
+def emit(event_type, entity_id="", /, **payload):
     """Écrit l'événement métier dans l'outbox, dans la même transaction que l'opération (§18.7)."""
     ev = OutboxEvent(id=str(uuid.uuid4()), event_type=event_type, entity_id=str(entity_id or ""),
                      correlation_id=correlation_id(), payload={k: _jsonable(v) for k, v in payload.items()})
