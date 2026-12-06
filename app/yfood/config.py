@@ -38,6 +38,9 @@ class Config:
         self.PUBLIC_BASE_URL = (os.getenv("PUBLIC_BASE_URL") or "").rstrip("/")
         self.TIMEZONE = os.getenv("APP_TIMEZONE", "Africa/Dakar")
         self.REDIS_URL = os.getenv("REDIS_URL", "")
+        # readme_cons §24 : versions minimales des clients (ex. "desktop=1.2.0,mobile=1.0.0") ; §33 : langues.
+        self.MIN_CLIENT_VERSIONS = os.getenv("MIN_CLIENT_VERSIONS", "")
+        self.LANGUAGES = os.getenv("LANGUAGES", "fr,en")
 
         self.MAIL_SERVER = os.getenv("MAIL_SERVER", "")
         self.MAIL_PORT = int(os.getenv("MAIL_PORT", "587") or 587)
@@ -56,7 +59,17 @@ class Config:
 
         # Jeton de service (contributions GPU poussées par Workshop Cloud / GPUServeur, métriques internes).
         self.SERVICE_TOKEN = os.getenv("YFOOD_SERVICE_TOKEN", "")
-        # Validation IA spécialisée (Workshop Cloud / GPUServeur). Sans URL : moteur local de règles.
+        # Serveur GPU Cons (Y-GPU, readme_cons §11) : validation IA et génération. Sans configuration ou sans
+        # instance disponible (503) : moteur local de repli.
+        self.YGPU_ENABLED = _bool("YGPU_ENABLED", False)
+        self.YGPU_BASE_URL = (os.getenv("YGPU_BASE_URL") or "").rstrip("/")
+        self.YGPU_API_KEY = os.getenv("YGPU_API_KEY", "")
+        self.YGPU_CALLBACK_SECRET = os.getenv("YGPU_CALLBACK_SECRET", "")
+        self.YGPU_MEDIA_BASE_URL = (os.getenv("YGPU_MEDIA_BASE_URL") or "").rstrip("/")
+        self.YGPU_VALIDATION_TIMEOUT = float(os.getenv("YGPU_VALIDATION_TIMEOUT", "30") or 30)
+        self.YGPU_CONVERSATION_TIMEOUT = float(os.getenv("YGPU_CONVERSATION_TIMEOUT", "60") or 60)
+        self.YGPU_USER_AGENT = "Y-Food/1"
+        # Ancien Workshop Cloud (allocations GPU des utilisateurs).
         self.WORKSHOP_URL = (os.getenv("WORKSHOP_URL") or "").rstrip("/")
         self.WORKSHOP_TOKEN = os.getenv("WORKSHOP_TOKEN", "")
         self.WORKSHOP_TIMEOUT = float(os.getenv("WORKSHOP_TIMEOUT_SECONDS", "20") or 20)

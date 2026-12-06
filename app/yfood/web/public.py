@@ -1,5 +1,5 @@
 """Parcours client : découverte, fiche établissement, panier, commande, suivi, avis, favoris, QR, médias."""
-from flask import Blueprint, Response, abort, flash, g, redirect, render_template, request, send_file, session, url_for
+from flask import Blueprint, Response, abort, current_app, flash, g, redirect, render_template, request, send_file, session, url_for
 from sqlalchemy import select
 
 from ..db import Session
@@ -311,6 +311,24 @@ def media(key):
         abort(404)
     resp = send_file(stream, mimetype=mimetype)
     resp.headers["Cache-Control"] = "public, max-age=86400" if folder != "invoices" else "private, no-store"
+    return resp
+
+
+@bp.route("/media/t/<path:key>")
+def media_signed(key):
+    """Accès temporaire et limité à UN fichier pour le serveur GPU (readme_cons §11.5) : lien signé, expirant."""
+    from ..socle import medialink
+    if ".." in key or not medialink.check(current_app.config["SECRET_KEY"], key, request.args.get("exp"),
+                                          request.args.get("sig")):
+        abort(404)
+    try:
+        stream, mimetype = storage.open_stream(key)
+    except (DomainError, FileNotFoundError):
+        abort(404)
+    if stream is None:
+        abort(404)
+    resp = send_file(stream, mimetype=mimetype)
+    resp.headers["Cache-Control"] = "private, no-store"
     return resp
 
 

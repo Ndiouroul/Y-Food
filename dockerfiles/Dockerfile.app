@@ -9,6 +9,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# postgresql-client : sauvegardes chiffrées (pg_dump) et tests de restauration (psql), appelés sans shell.
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements/app.txt /tmp/app.txt
 RUN pip install -r /tmp/app.txt && rm /tmp/app.txt
 
@@ -18,7 +22,7 @@ COPY --chown=root:root app/templates /app/templates
 COPY --chown=root:root app/static /app/static
 COPY --chown=root:root app/wsgi.py /app/wsgi.py
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin yfood \
-    && mkdir -p /app/storage && chown yfood:yfood /app/storage && chmod 750 /app/storage
+    && mkdir -p /app/storage /backups && chown yfood:yfood /app/storage /backups && chmod 750 /app/storage /backups
 
 USER yfood
 

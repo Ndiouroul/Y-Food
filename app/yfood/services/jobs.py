@@ -68,6 +68,8 @@ def tick():
         _step(report, "relay", relay.publish_pending)
     except ImportError:
         pass
+    from . import platform
+    _step(report, "backups", platform.scheduled)
     day = accounts.local_now().date()
     run = claim_job("daily", f"daily:{day.isoformat()}")
     Session.commit()
@@ -76,6 +78,7 @@ def tick():
         _step(daily, "subscriptions", accounts.expire_subscriptions)
         _step(daily, "ai_statements", validation.monthly_statements)
         _step(daily, "payments_cleaned", cleanup_payments)
+        _step(daily, "accounting_backups", platform.check_accounting_backups)
         _step(daily, "api_logs_purged", lambda: Session.execute(delete(ApiRequestLog).where(
             ApiRequestLog.created_at < utcnow() - timedelta(days=30))).rowcount)
         finish_job(run, **{k: str(v) for k, v in daily.items()})

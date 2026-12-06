@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from ..db import Session
 from ..models import Establishment, StaffMember
-from ..utils import Forbidden, NotFound
+from ..utils import Forbidden, NotFound, utcnow
 
 ROLES = {"admin": "Administration", "moderator": "Modération et qualification", "accountant": "Comptabilité",
          "support": "Support"}
@@ -49,7 +49,8 @@ STANDARD_POSTS = {
 def active_roles(user):
     if not user:
         return []
-    return [r for r in user.roles if r.active]
+    now = utcnow()
+    return [r for r in user.roles if r.active and (r.expires_at is None or r.expires_at > now)]
 
 
 def role_names(user):

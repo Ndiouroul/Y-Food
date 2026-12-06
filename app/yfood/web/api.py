@@ -7,6 +7,7 @@
 Enveloppe unique : {success, code, message, data, error, request_id}.
 """
 import hashlib
+import json
 import hmac
 import time
 import uuid
@@ -156,6 +157,28 @@ def local_sync():
 
 
 # ------------------------------------------------------------------ métriques
+@bp.route("/ygpu/callback", methods=["POST"])
+def ygpu_callback():
+    """Rappel signé de Y-GPU (fin d'analyse) : la tâche en attente est réinterrogée au prochain cycle."""
+    from ..models import ValidationJob
+    from ..socle import ygpu_client
+    g.api_client = "ygpu"
+    raw = request.get_data(cache=False)
+    if len(raw) > 256 * 1024 or not ygpu_client.verify_callback(
+            current_app.config.get("YGPU_CALLBACK_SECRET") or "", raw, request.headers.get("X-YGPU-Timestamp"),
+            request.headers.get("X-YGPU-Signature")):
+        raise Forbidden("Rappel non authentifié.")
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise DomainError("JSON invalide.")
+    job = Session.scalar(select(ValidationJob).where(ValidationJob.request_id == str(data.get("request_id") or "")))
+    known = bool(job and job.engine == "ygpu-pending")
+    if known:
+        job.status = "queued"
+    return envelope({"known": known}, "received")
+
+
 @bp.route("/metrics")
 def metrics():
     _service()
@@ -165,4 +188,5 @@ def metrics():
     for status, n in Session.execute(select(TransitMission.status, func.count()).group_by(TransitMission.status)):
         lines.append(f'yfood_transit_missions_total{{status="{status}"}} {n}')
     lines.append(f"yfood_outbox_events_total {Session.scalar(select(func.count()).select_from(OutboxEvent)) or 0}")
-    return Response("\n".join(lines) + "\n", mimetype="text/plain; version=0.0.4")
+    from ..services import platform
+    return Response(platform.metrics(lines), mimetype="text/plain; version=0.0.4")

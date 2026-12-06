@@ -22,3 +22,8 @@ node_modules/.cache/
 *.gguf
 
 monitoring/token
+
+# Secrets locaux (readme_cons §25)
+.env
+.backup.env
+.env.bak*

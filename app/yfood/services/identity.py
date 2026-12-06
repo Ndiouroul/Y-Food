@@ -225,7 +225,7 @@ def ensure_owner(config):
     return user
 
 
-def invite_staff(actor, email, role, scope_type, scope_id, base_url):
+def invite_staff(actor, email, role, scope_type, scope_id, base_url, expires_at=None):
     access.require(access.has_role(actor, "admin"), "Seul un administrateur invite des équipes.")
     if role not in access.ROLES:
         raise DomainError("Rôle inconnu.")
@@ -244,15 +244,36 @@ def invite_staff(actor, email, role, scope_type, scope_id, base_url):
         Session.flush()
     elif user.state in ("disabled", "closed", "suspended"):
         raise Conflict("Ce compte n'est pas actif.")
-    if any(r.role == role and r.scope_id == scope_id and r.active for r in user.roles):
+    if any(r.role == role and r.scope_id == scope_id and r in access.active_roles(user) for r in user.roles):
         raise Conflict("Ce rôle est déjà attribué.")
+    if expires_at is not None and expires_at <= utcnow():
+        raise DomainError("La date d'expiration doit être dans le futur.")
     Session.add(RoleAssignment(user_id=user.id, role=role, scope_type=scope_type, scope_id=scope_id,
-                               granted_by_id=actor.id))
+                               granted_by_id=actor.id, expires_at=expires_at))
     if created:
         raw = issue_token(user, "activation")
         _send_link(user, raw, base_url, "Votre accès à l'administration Y-Food", access.ROLES[role])
-    audit(actor, "staff.role_granted", "user", user.id, after={"role": role, "scope": scope_id or "global"})
+    audit(actor, "staff.role_granted", "user", user.id, after={"role": role, "scope": scope_id or "global",
+                                                              "expires_at": expires_at})
     return user
+
+
+TIMEZONES = ("Africa/Dakar", "Africa/Abidjan", "Africa/Bamako", "Africa/Conakry", "Africa/Nouakchott",
+             "Africa/Banjul", "Africa/Lagos", "Africa/Casablanca", "Europe/Paris", "Europe/London",
+             "America/New_York", "UTC")
+
+
+def set_regional(user, language, timezone, languages_config):
+    """Langue et fuseau préférés (readme_cons §33) ; stockage interne toujours en UTC."""
+    from ..socle import regional
+    if language not in regional.available(languages_config):
+        raise DomainError("Langue non disponible.")
+    if timezone not in TIMEZONES:
+        raise DomainError("Fuseau horaire non pris en charge.")
+    before = {"language": user.language, "timezone": user.timezone}
+    user.language, user.timezone = language, timezone
+    audit(user, "account.regional_updated", "user", user.id, before=before,
+          after={"language": language, "timezone": timezone})
 
 
 def revoke_role(actor, assignment_id):

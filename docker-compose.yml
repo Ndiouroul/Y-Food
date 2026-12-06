@@ -22,6 +22,10 @@ x-app-env: &app-env
   FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
   SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
   AUTO_MIGRATE: "false"
+  BACKUP_DIR: /backups
+  # Serveur GPU Cons (readme_cons §11) : réseau opencore-ygpu, alias « y-food » pour les liens d'images signés.
+  YGPU_BASE_URL: ${YGPU_BASE_URL:-http://ygpu:8000/api/v1}
+  YGPU_MEDIA_BASE_URL: ${YGPU_MEDIA_BASE_URL:-http://y-food:8000}
 
 # Service comptable : sa propre base, et l'outbox opérationnelle en lecture seule.
 x-acc-env: &acc-env
@@ -110,6 +114,7 @@ services:
     image: prom/prometheus:v2.53.0
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
       - ./monitoring/token:/etc/prometheus/token:ro   # contient YFOOD_SERVICE_TOKEN (non versionné)
     ports: ["127.0.0.1:${PROMETHEUS_PORT:-9094}:9090"]
     networks: [backend, frontend]
@@ -140,8 +145,12 @@ services:
     environment: *app-env
     # Interface locale uniquement : exposer via un reverse proxy HTTPS.
     ports: ["127.0.0.1:${APP_PORT:-5004}:8000"]
-    volumes: [yfood_storage:/app/storage]
-    networks: [backend, frontend]
+    volumes: [yfood_storage:/app/storage, yfood_backups:/backups:ro]
+    networks:
+      backend:
+      frontend:
+      opencore:
+        aliases: [y-food]
     depends_on:
       bootstrap: {condition: service_completed_successfully}
 
@@ -150,12 +159,13 @@ services:
     <<: *hardening
     image: y-food/app:dev
     command: ["python", "-m", "yfood.worker"]
-    env_file: [.env]
+    # .backup.env : clé de chiffrement des sauvegardes, réservée aux workers (jamais au conteneur web).
+    env_file: [.env, .backup.env]
     environment:
       <<: *app-env
       WORKER_INTERVAL_SECONDS: ${WORKER_INTERVAL_SECONDS:-15}
-    volumes: [yfood_storage:/app/storage]
-    networks: [backend, frontend]
+    volumes: [yfood_storage:/app/storage, yfood_backups:/backups]
+    networks: [backend, frontend, opencore]
     healthcheck: {disable: true}
     depends_on:
       bootstrap: {condition: service_completed_successfully}
@@ -165,7 +175,10 @@ services:
     image: y-food/app:dev
     command: ["gunicorn", "--workers", "2", "-b", "0.0.0.0:8000", "yfood.accounting.app:create_app()"]
     # Uniquement ses propres variables : aucun secret applicatif ou historique du .env.
-    environment: *acc-env
+    environment:
+      <<: *acc-env
+      ACCOUNTING_BACKUP_DIR: /backups
+    volumes: [accounting_backups:/backups:ro]
     networks: [backend, accounting]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
@@ -179,8 +192,12 @@ services:
     <<: *hardening
     image: y-food/app:dev
     command: ["python", "-m", "yfood.accounting.worker"]
-    # Uniquement ses propres variables : aucun secret applicatif ou historique du .env.
-    environment: *acc-env
+    # Uniquement ses propres variables (+ clé de sauvegarde) : aucun secret applicatif ou historique du .env.
+    env_file: [.backup.env]
+    environment:
+      <<: *acc-env
+      ACCOUNTING_BACKUP_DIR: /backups
+    volumes: [accounting_backups:/backups]
     networks: [backend, accounting]
     healthcheck: {disable: true}
     depends_on:
@@ -192,8 +209,14 @@ networks:
     internal: true
   accounting:
     internal: true
+  # Réseau partagé avec le serveur GPU (créé par la pile GPUServeur, à démarrer en premier).
+  opencore:
+    name: opencore-ygpu
+    external: true
 
 volumes:
+  yfood_backups:
+  accounting_backups:
   postgres_data:
   accounting_data:
   yfood_storage:

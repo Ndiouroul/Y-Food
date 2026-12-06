@@ -1,6 +1,7 @@
 {% extends "layouts/dashboard.html" %}
-{% from "partials/macros.html" import page_head, badge, stat %}
-{% block title %}Observabilité{% endblock %}
+{% from "partials/macros.html" import page_head, badge, stat, csrf %}
+{% block title %}Observabilité{% with csrf_token_field=csrf(), can_run=can_run_backups %}{% include "partials/backups.html" %}{% endwith %}
+{% endblock %}
 {% block main %}
 {% call page_head('Observabilité') %}{% endcall %}
 <div class="grid g3">{{ stat('Événements dans l\'outbox', outbox, 'fa-inbox') }}{% if accounting %}{{ stat('Position comptable', accounting.position, 'fa-book') }}{% endif %}{{ stat('Appels API (24 h)', api | sum(attribute=1), 'fa-plug') }}</div>

@@ -12,9 +12,12 @@ from sqlalchemy import select
 
 from ..db import Session, lock_row
 from ..models import Counter, OutboxEvent
+from ..socle import events
 
 log = logging.getLogger("yfood.relay")
 CURSOR = "relay:outbox"
+# Version du schéma de chaque type d'événement (readme_cons §22) : à incrémenter sur un changement incompatible.
+SCHEMA_VERSIONS = {}
 _producer = {}
 
 
@@ -48,11 +51,12 @@ def publish_pending(batch=500):
     errors = []
     topic = current_app.config.get("KAFKA_TOPIC") or "yfood.events"
     for ev in events:
-        value = json.dumps({"id": ev.id, "seq": ev.seq, "type": ev.event_type, "entity_id": ev.entity_id,
-                            "correlation_id": ev.correlation_id, "occurred_at": ev.occurred_at.isoformat() + "Z",
-                            "payload": ev.payload}, ensure_ascii=False, default=str).encode()
+        env = events.envelope(ev, "y-food", SCHEMA_VERSIONS)
+        env["payload"] = env["data"]  # compatibilité des consommateurs existants
+        value = json.dumps(env, ensure_ascii=False, default=str).encode()
         producer.produce(topic, key=ev.entity_id.encode() or None, value=value,
-                         headers={"event_type": ev.event_type, "event_id": ev.id},
+                         headers={"event_type": ev.event_type, "event_id": ev.id,
+                                  "schema_version": str(env["schema_version"]), "source": "y-food"},
                          on_delivery=lambda err, msg: errors.append(err) if err else None)
     remaining = producer.flush(10)
     if remaining or errors:

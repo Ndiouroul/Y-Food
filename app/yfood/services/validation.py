@@ -5,7 +5,8 @@ moteur d'inférence → score, décision, motifs → politique de publication �
 humaine → notification du vendeur.
 
 Moteurs :
-- ``workshop`` : service GPU indépendant (Workshop Cloud), appelé serveur à serveur ;
+- ``ygpu`` : serveur GPU mutualisé Cons (readme_cons §11), appelé serveur à serveur via le client commun ;
+  son résultat est une proposition d'analyse combinée aux règles de Y-Food, qui décide ;
 - ``local`` : moteur de repli à règles (lexiques par catégorie, cohérence vendeur/catégorie/variantes,
   qualité de publication). Il ne voit pas le contenu des images : la cohérence image-produit reste
   « non vérifiée » et, par défaut, il ne peut pas accepter seul une fiche (revue humaine).
@@ -13,14 +14,13 @@ Moteurs :
 L'IA n'atteste jamais l'hygiène, la fraîcheur, l'origine ni la sécurité sanitaire. Une validation ne
 s'applique qu'à la version exacte qu'elle a examinée. Une tentative échouée n'est jamais facturée.
 """
-import base64
+import json
 import logging
 import re
 import unicodedata
 from datetime import timedelta
 from decimal import Decimal
 
-import requests
 from flask import current_app
 from sqlalchemy import func, select
 
@@ -200,44 +200,75 @@ def _local_engine(item, est, account):
             "gpu_seconds": 0.0}
 
 
-def _images_payload(item, limit=3, max_bytes=2 * 1024 * 1024):
-    from .storage import get_bytes
-    out = []
-    for key in (item.images or [])[:limit]:
-        try:
-            data = get_bytes(key)
-        except Exception:
-            data = None
-        if data and len(data) <= max_bytes:
-            out.append({"key": key, "base64": base64.b64encode(data).decode()})
-    return out
-
-
-def _workshop_engine(item, est, account, request_id):
+def _ygpu_payload(item, est, account, request_id):
+    """Éléments strictement nécessaires (readme_cons §11.5) : texte de la fiche, contexte vendeur, et des liens
+    temporaires signés vers les images (un lien par fichier, 15 minutes) — jamais d'accès au stockage."""
+    from ..socle import medialink
     cfg = current_app.config
-    payload = {"request_id": request_id, "kind": "food_item_validation", "lang": "fr",
-               "input": {"name": item.name, "description": item.description, "category": item.category_code,
-                         "kind": item.kind, "ingredients": item.ingredients, "sale_unit": item.sale_unit,
-                         "options": [{"group": g.name, "options": [o.name for o in g.options if o.available]}
-                                     for g in item.option_groups if g.max_choices > 0],
-                         "seller": {"class": account.seller_class, "activities": est.activity_codes},
-                         "images": _images_payload(item)},
-               "checks": list(CHECKS)}
-    resp = requests.post(f"{cfg['WORKSHOP_URL']}/api/v1/tasks/validate", json=payload, timeout=90,
-                         headers={"Authorization": f"Bearer {cfg.get('WORKSHOP_TOKEN', '')}"})
-    resp.raise_for_status()
-    data = resp.json()
+    base = cfg.get("YGPU_MEDIA_BASE_URL") or cfg.get("PUBLIC_BASE_URL") or ""
+    images = [{"reference": key, "url": medialink.url(base, "/media/t", cfg["SECRET_KEY"], key, 900)}
+              for key in (item.images or [])[:3]]
+    options = [{"group": g.name, "options": [o.name for o in g.options if o.available]}
+               for g in item.option_groups if g.max_choices > 0]
+    return {"request_id": request_id,
+            "entity": {"type": "food_item", "id": item.id, "version": item.version, "owner_type": account.seller_class,
+                       "description": item.description or "",
+                       "texts": [t for t in (item.name, item.ingredients, item.unit_label, item.packaging) if t],
+                       "data": {"name": item.name, "category": item.category_code, "kind": item.kind,
+                                "sale_unit": item.sale_unit, "options": options,
+                                "seller_activities": est.activity_codes},
+                       "images": images},
+            "context": {"operation": "UPDATE" if item.validated_version else "CREATE", "task": "coherence",
+                        "category": item.category_code, "domain": "alimentation"}}
+
+
+def _worst(a, b):
+    return a if STATUS_SCORE.get(a, 0.5) <= STATUS_SCORE.get(b, 0.5) else b
+
+
+def _merge(local, data):
+    """Le résultat du serveur GPU est une proposition d'analyse (§11.3) : il complète les contrôles à règles de
+    Y-Food (contexte vendeur, variantes…), qui restent appliqués ; la décision reste celle de `decide`."""
+    checks = {k: dict(v) for k, v in local["checks"].items()}
+    img = data.get("image_description_match")
+    if img is not None and data.get("images_analyzed"):
+        checks["image_product"] = {"status": "ok" if img else "fail",
+                                   "detail": "Images examinées par le modèle de vision."}
+    if data.get("category_match") is False:
+        checks["category_product"] = {"status": "fail", "detail": "Catégorie incohérente selon l'analyse IA."}
+    coherence = str(data.get("coherence") or "UNKNOWN").upper()
+    gpu_desc = {"COHERENT": "ok", "PARTIAL": "warning", "INCOHERENT": "fail"}.get(coherence)
+    if gpu_desc:
+        cur = checks.get("description_product", {"status": "unknown"})["status"]
+        checks["description_product"] = {"status": _worst(cur, gpu_desc),
+                                         "detail": str(data.get("summary") or "")[:300]}
+    if any(f.get("severity") == "CRITICAL" for f in data.get("findings") or []):
+        checks["food_nature"] = {"status": "fail", "detail": "Contenu interdit ou non alimentaire signalé."}
     try:
-        score = float(data["score"])
-        checks = {k: {"status": str(v.get("status")), "detail": str(v.get("detail", ""))[:300]}
-                  for k, v in (data.get("checks") or {}).items() if k in CHECKS}
-        if not 0 <= score <= 1 or any(c["status"] not in STATUS_SCORE for c in checks.values()):
-            raise ValueError
-    except (KeyError, TypeError, ValueError, AttributeError):
-        raise RuntimeError("réponse du service d'inférence invalide")
-    return {"score": score, "checks": checks, "reasons": [str(r)[:300] for r in (data.get("reasons") or [])][:20],
-            "model_version": str(data.get("model_version") or "workshop")[:40],
-            "gpu_seconds": float(data.get("gpu_seconds") or 0), "suggested": data.get("decision")}
+        conf = max(0.0, min(1.0, float(data.get("confidence") or 0)))
+    except (TypeError, ValueError):
+        conf = 0.0
+    weight = {"COHERENT": 1.0, "PARTIAL": 0.6, "INCOHERENT": 0.2}.get(coherence)
+    score = local["score"] if weight is None else round((local["score"] + conf * weight) / 2, 3)
+    reasons = list(local["reasons"]) + [str(x)[:300] for x in (data.get("detected_issues") or [])][:10]
+    return {"score": score, "checks": checks, "reasons": reasons[:20],
+            "model_version": str(data.get("model_version") or data.get("model") or "ygpu")[:40],
+            "gpu_seconds": 0.0, "suggested": data.get("status")}
+
+
+def _ygpu_engine(item, est, account, job):
+    """None si l'analyse est en attente (résultat par rappel signé ou à l'interrogation suivante)."""
+    from ..socle import ygpu_client
+    if job.engine == "ygpu-pending":
+        data = ygpu_client.validation_status(job.request_id)
+    else:
+        data = ygpu_client.validate(_ygpu_payload(item, est, account, job.request_id))
+    status = str(data.get("analysis_status") or "").upper()
+    if status in ("PENDING", "RUNNING"):
+        return None
+    if status != "COMPLETED":
+        raise RuntimeError(f"analyse Y-GPU en échec : {data.get('error') or status}"[:200])
+    return _merge(_local_engine(item, est, account), data)
 
 
 def decide(result, engine):
@@ -287,11 +318,24 @@ def run_job(job):
         return job
     est = Session.get(Establishment, item.establishment_id)
     account = Session.get(BusinessAccount, est.account_id)
-    engine = "workshop" if current_app.config.get("WORKSHOP_URL") else "local"
-    job.status, job.engine, job.attempts = "running", engine, job.attempts + 1
+    from ..socle import ygpu_client
+    engine = "ygpu" if ygpu_client.enabled() else "local"
+    pending = job.engine == "ygpu-pending"
+    job.status, job.attempts = "running", job.attempts + (0 if pending else 1)
     try:
-        result = _workshop_engine(item, est, account, job.request_id) if engine == "workshop" \
-            else _local_engine(item, est, account)
+        if engine == "ygpu":
+            try:
+                result = _ygpu_engine(item, est, account, job)
+            except (ygpu_client.YGPUUnavailable, ygpu_client.YGPURefused) as exc:
+                # Serveur GPU indisponible (aucune instance : 503) : moteur local de repli, jamais facturé en échec.
+                log.info("Y-GPU indisponible pour %s (%s) : moteur local", job.request_id, exc)
+                engine, result = "local", _local_engine(item, est, account)
+            if result is None:
+                job.status, job.engine = "queued", "ygpu-pending"
+                return job
+        else:
+            result = _local_engine(item, est, account)
+        job.engine = engine
     except Exception as exc:  # aucune facturation en cas d'échec
         log.warning("Validation %s en échec : %s", job.request_id, exc)
         job.last_error = str(exc)[:255]
@@ -410,20 +454,23 @@ def generate_description(user, est, fields, request_id=None):
     existing = Session.scalar(select(AIUsage).where(AIUsage.request_id == request_id))
     if existing:
         raise DomainError("Requête déjà traitée.")
-    engine = "workshop" if current_app.config.get("WORKSHOP_URL") else "local"
+    from ..socle import ygpu_client
+    engine = "ygpu" if ygpu_client.enabled() else "local"
     try:
-        if engine == "workshop":
-            cfg = current_app.config
-            resp = requests.post(f"{cfg['WORKSHOP_URL']}/api/v1/tasks/generate", timeout=60,
-                                 json={"request_id": request_id, "kind": "food_description", "lang": "fr",
-                                       "input": {k: str(fields.get(k) or "")[:500]
-                                                 for k in ("name", "category_code", "ingredients", "kind")},
-                                       "constraints": "Ne jamais inventer origine, fraîcheur, composition ou "
-                                                      "conformité sanitaire non déclarées."},
-                                 headers={"Authorization": f"Bearer {cfg.get('WORKSHOP_TOKEN', '')}"})
-            resp.raise_for_status()
-            text = str(resp.json().get("text") or "").strip()[:2000]
-        else:
+        text = ""
+        if engine == "ygpu":
+            facts = {k: str(fields.get(k) or "")[:500] for k in ("name", "category_code", "ingredients", "kind")}
+            prompt = ("Rédige en français une description commerciale de 60 à 120 mots pour cette fiche Y-Food. "
+                      "N'invente jamais origine, fraîcheur, composition ou conformité sanitaire non déclarées. "
+                      "Réponds uniquement par la description.\n" + json.dumps(facts, ensure_ascii=False))
+            try:
+                data = ygpu_client.converse(f"gen-{request_id}", prompt, context={"task": "food_description"},
+                                            user=user.id, idempotency=request_id)
+                text = str(data.get("reply") or "").strip()[:2000]
+            except (ygpu_client.YGPUUnavailable, ygpu_client.YGPURefused) as exc:
+                log.info("Génération Y-GPU indisponible (%s) : moteur local", exc)
+                engine = "local"
+        if engine == "local":
             text = _local_description(fields)
         if not text:
             raise RuntimeError("réponse vide")

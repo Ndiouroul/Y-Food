@@ -49,6 +49,8 @@ class User(Base):
     first_name: Mapped[str] = mapped_column(String(80), default="")
     last_name: Mapped[str] = mapped_column(String(80), default="")
     phone: Mapped[str] = mapped_column(String(30), default="")
+    language: Mapped[str] = mapped_column(String(5), default="fr")  # readme_cons §33 (migration 0001)
+    timezone: Mapped[str] = mapped_column(String(40), default="Africa/Dakar")
     created_at = created()
     last_seen_at = mapped_column(DateTime, nullable=True)
 
@@ -94,6 +96,7 @@ class RoleAssignment(Base):
     scope_type: Mapped[str] = mapped_column(String(12), default="global")  # global | department | commune
     scope_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    expires_at = mapped_column(DateTime, nullable=True)  # rôle temporaire (readme_cons §21, migration 0002)
     granted_by_id: Mapped[str | None] = fk("users.id")
     created_at = created()
     user = relationship("User", back_populates="roles", foreign_keys=[user_id])

@@ -1,6 +1,6 @@
 """Connexion, inscription client / professionnelle (lien email), activation, mot de passe, appareils,
 notifications et rémunération GPU du compte."""
-from flask import Blueprint, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, session, url_for
 
 from ..services import identity
 from ..utils import DomainError
@@ -134,8 +134,16 @@ def security():
         elif action == "revoke":
             identity.revoke_session(g.user, request.form.get("session_id"))
             flash("Appareil déconnecté.", "success")
+        elif action == "regional":
+            identity.set_regional(g.user, request.form.get("language"), request.form.get("timezone"),
+                                  current_app.config.get("LANGUAGES"))
+            flash("Préférences enregistrées.", "success")
         return redirect(url_for("auth.security"))
-    return render_template("auth/security.html", sessions=identity.sessions(g.user), current_sid=session.get("sid"))
+    from ..socle import regional
+    return render_template("auth/security.html", sessions=identity.sessions(g.user), current_sid=session.get("sid"),
+                           languages={c: regional.LANGUAGE_NAMES.get(c, c) for c in
+                                      regional.available(current_app.config.get("LANGUAGES"))},
+                           timezones=identity.TIMEZONES)
 
 
 @bp.route("/compte/notifications", methods=["GET", "POST"])
