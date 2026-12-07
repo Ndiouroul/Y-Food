@@ -60,38 +60,34 @@ def get_token(raw, purpose):
     return tok
 
 
-def _send_link(user, raw, base_url, subject, intro):
-    link = f"{base_url}/activation/{raw}"
+def _send_link(user, raw, base_url, subject, intro, pro_intent=False):
+    link = f"{base_url}/activation/{raw}" + ("?pro=1" if pro_intent else "")
     mailer.send_email(user.email, subject, "activation", link=link, role=intro, text=f"{subject} : {link}")
 
 
 # ------------------------------------------------------------------ inscription
-def start_signup(email, first_name, last_name, base_url, pro=None):
-    """Étapes 1–2. ``pro`` = dict (name, seller_class, activity_codes, legal_id) pour un professionnel.
-    Ne révèle jamais si l'email existe déjà."""
+def start_signup(email, pseudo, base_url, pro_intent=False):
+    """Inscription d'une personne (client par défaut) : pseudo + email, puis lien de validation où elle complète
+    son inscription. Une structure professionnelle (restaurant, fast-food…) se crée ensuite depuis le compte, autant
+    de fois que nécessaire. Ne révèle jamais si l'email existe déjà."""
     email = clean_email(email)
-    first_name, last_name = (first_name or "").strip()[:80], (last_name or "").strip()[:80]
-    if len(first_name) < 2 or len(last_name) < 2:
-        raise DomainError("Prénom et nom requis.")
-    if pro is not None:
-        from .accounts import check_pro_declaration
-        pro = check_pro_declaration(pro)
+    pseudo = (pseudo or "").strip()
+    if not PSEUDO_RE.match(pseudo):
+        raise DomainError("Pseudo : 3 à 30 caractères (lettres, chiffres, . _ -).")
     existing = user_by_login(email)
     if existing:
         if existing.state == "pending_activation":
             raw = issue_token(existing, "activation")
-            _send_link(existing, raw, base_url, "Finalisez votre inscription Y-Food", "Compte Y-Food")
+            _send_link(existing, raw, base_url, "Finalisez votre inscription Y-Food", "Compte Y-Food", pro_intent)
         return existing, False
-    user = User(email=email, first_name=first_name, last_name=last_name, state="pending_activation")
+    if Session.scalar(select(User.id).where(func.lower(User.pseudo) == pseudo.lower())):
+        raise Conflict("Ce pseudo est déjà pris : choisissez-en un autre.")
+    user = User(email=email, pseudo=pseudo, state="pending_activation")
     Session.add(user)
     Session.flush()
-    if pro is not None:
-        from .accounts import create_account
-        create_account(user, pro)
     raw = issue_token(user, "activation")
-    _send_link(user, raw, base_url, "Finalisez votre inscription Y-Food",
-               "Compte professionnel" if pro is not None else "Compte client")
-    emit("account.created", user.id, user_id=user.id, kind="pro" if pro is not None else "customer")
+    _send_link(user, raw, base_url, "Finalisez votre inscription Y-Food", "Compte Y-Food", pro_intent)
+    emit("account.created", user.id, user_id=user.id, kind="customer")
     return user, True
 
 
@@ -111,24 +107,65 @@ def invite_user(email, base_url, intro, first_name="", last_name=""):
     return user
 
 
+RESEND_COOLDOWN = timedelta(minutes=2)
+
+
+def _resend_if_pending(user, base_url):
+    """Nouveau lien pour un compte encore en attente d'activation (lien expiré ou jamais reçu). Silencieux :
+    rien n'indique à l'appelant si le compte existe ; au plus un envoi toutes les 2 minutes par compte."""
+    if user is None or user.state != "pending_activation" or user.is_system:
+        return False
+    last = Session.scalar(select(func.max(ActivationToken.created_at)).where(ActivationToken.user_id == user.id,
+                                                                            ActivationToken.purpose == "activation"))
+    if last is not None and last > utcnow() - RESEND_COOLDOWN:
+        return False
+    raw = issue_token(user, "activation")
+    _send_link(user, raw, base_url, "Activez votre compte Y-Food", "Nouveau lien d'activation")
+    audit(user, "account.activation_resent", "user", user.id, reason="Demande de nouveau lien par la personne")
+    return True
+
+
+def resend_from_token(raw, base_url):
+    """Depuis un lien expiré (ou remplacé) : le nouveau lien part à l'adresse du compte, jamais ailleurs."""
+    tok = Session.scalar(select(ActivationToken).where(ActivationToken.token_hash == sha256(raw or ""),
+                                                       ActivationToken.purpose == "activation"))
+    return _resend_if_pending(Session.get(User, tok.user_id) if tok else None, base_url)
+
+
+def resend_by_email(email, base_url):
+    """« Je n'ai pas reçu mon lien » : nouvel envoi si un compte en attente d'activation a cette adresse."""
+    email = (email or "").strip().lower()
+    if not email or "@" not in email:
+        raise DomainError("Adresse email invalide.")
+    user = Session.scalar(select(User).where(func.lower(User.email) == email))
+    return _resend_if_pending(user, base_url)
+
+
 def get_activation(raw):
     tok = get_token(raw, "activation")
     return tok, Session.get(User, tok.user_id)
 
 
-def activate(raw, pseudo, password, password2, phone=None):
-    """Étape 3 : email vérifié (le lien le prouve), identifiants choisis par la personne elle-même."""
+def activate(raw, form):
+    """Finalisation de l'inscription : email vérifié (le lien le prouve) ; la personne complète prénom, nom,
+    téléphone et choisit son mot de passe (et son pseudo s'il n'a pas été choisi à l'inscription : compte invité)."""
     tok, user = get_activation(raw)
-    pseudo = (pseudo or "").strip()
-    if not PSEUDO_RE.match(pseudo):
-        raise DomainError("Pseudonyme : 3 à 30 caractères (lettres, chiffres, . _ -).")
-    if Session.scalar(select(User.id).where(func.lower(User.pseudo) == pseudo.lower(), User.id != user.id)):
-        raise Conflict("Ce pseudonyme est déjà pris.")
-    validate_password(password, password2)
-    user.pseudo, user.password_hash = pseudo, generate_password_hash(password)
+    first_name, last_name = (form.get("first_name") or "").strip()[:80], (form.get("last_name") or "").strip()[:80]
+    if len(first_name) < 2 or len(last_name) < 2:
+        raise DomainError("Prénom et nom requis.")
+    if not user.pseudo:
+        pseudo = (form.get("pseudo") or "").strip()
+        if not PSEUDO_RE.match(pseudo):
+            raise DomainError("Pseudo : 3 à 30 caractères (lettres, chiffres, . _ -).")
+        if Session.scalar(select(User.id).where(func.lower(User.pseudo) == pseudo.lower(), User.id != user.id)):
+            raise Conflict("Ce pseudo est déjà pris.")
+        user.pseudo = pseudo
+    validate_password(form.get("password"), form.get("password2"))
+    user.first_name, user.last_name = first_name, last_name
+    user.password_hash = generate_password_hash(form.get("password"))
     user.email_verified_at = utcnow()
-    if phone:
-        user.phone = clean_phone(phone, required=True)
+    if form.get("phone"):
+        user.phone = clean_phone(form.get("phone"), required=True)
     user.state = "active"
     tok.used_at = utcnow()
     audit(user, "account.activated", "user", user.id)
@@ -136,8 +173,16 @@ def activate(raw, pseudo, password, password2, phone=None):
     return user
 
 
+def user_by_pseudo(pseudo):
+    ident = (pseudo or "").strip().lower()
+    if not ident:
+        return None
+    return Session.scalar(select(User).where(func.lower(User.pseudo) == ident))
+
+
 def authenticate(identifier, password):
-    user = user_by_login(identifier)
+    """Connexion par nom d'utilisateur (pseudo) uniquement ; l'email ne sert qu'aux liens de validation."""
+    user = user_by_pseudo(identifier)
     if not user or not user.password_hash or not check_password_hash(user.password_hash, password or ""):
         raise DomainError("Identifiant ou mot de passe incorrect.")
     if user.state not in ("active", "active_incomplete"):

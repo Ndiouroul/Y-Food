@@ -1,31 +1,16 @@
 {% extends "auth/_layout.html" %}
-{% block title %}{{ 'Vendre sur Y-Food' if pro else 'Créer un compte' }}{% endblock %}
-{% block side_title %}{{ 'Publiez votre carte, recevez des commandes, gérez votre établissement.' if pro else 'Commandez auprès des établissements de votre quartier.' }}{% endblock %}
+{% block title %}Créer un compte{% endblock %}
+{% block side_title %}{{ 'Créez votre compte, puis votre structure : restaurant, fast-food, commerce…' if pro else 'Commandez auprès des établissements de votre quartier.' }}{% endblock %}
 {% block card %}
-<h1>{{ 'Compte professionnel' if pro else 'Créer un compte' }}</h1>
-<p class="muted">Un lien de validation est envoyé à votre adresse : vous y choisirez vous-même vos identifiants.
-{% if pro %}Votre activité est ensuite qualifiée par Y-Food avant toute publication.{% endif %}</p>
-<div class="tabs" style="margin-bottom:1rem">
-  <a class="{{ '' if pro else 'active' }}" href="{{ url_for('auth.signup') }}">Client</a>
-  <a class="{{ 'active' if pro }}" href="{{ url_for('auth.signup', pro=1) }}">Professionnel</a>
-</div>
-<form class="form" method="post">
+<h1>Créer un compte</h1>
+<p class="muted">Choisissez votre pseudo et indiquez votre email : un lien de validation vous est envoyé pour terminer l'inscription.</p>
+{% if pro %}<p class="notice"><i class="fa-solid fa-store"></i> Vous vendez ? Votre compte personnel d'abord ; vous créerez ensuite votre ou vos structures (restaurant, fast-food, commerce…) depuis votre espace, toutes liées au même compte.</p>{% endif %}
+<form data-ajax class="form" method="post">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="pro" value="{{ '1' if pro else '' }}">
-  <div class="grid g2"><div class="field"><label for="first_name">Prénom</label><input id="first_name" name="first_name" required autocomplete="given-name"></div>
-  <div class="field"><label for="last_name">Nom</label><input id="last_name" name="last_name" required autocomplete="family-name"></div></div>
+  <div class="field"><label for="pseudo">Pseudo</label><input id="pseudo" name="pseudo" pattern="[A-Za-z0-9_.\-]{3,30}" required autocomplete="username" autofocus><small class="muted">Il sert à vous connecter. 3 à 30 caractères : lettres, chiffres, . _ -</small></div>
   <div class="field"><label for="email">Email</label><input id="email" type="email" name="email" required autocomplete="email"></div>
-  {% if pro %}
-  <div class="field"><label for="business_name">Nom commercial</label><input id="business_name" name="business_name" required maxlength="160"></div>
-  <div class="grid g2">
-    <div class="field"><label for="seller_class">Catégorie professionnelle</label><select id="seller_class" name="seller_class" required>{% for k, v in seller_classes.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
-    <div class="field"><label for="phone">Téléphone</label><input id="phone" name="phone" inputmode="tel" placeholder="+221 …"></div>
-  </div>
-  <div class="field"><label>Activités alimentaires (au moins une)</label>
-    <div class="grid g2">{% for a in activities %}<label class="opt"><input type="checkbox" name="activity_codes" value="{{ a.code }}"> {{ a.name }} <small class="muted">· {{ families[a.family] }}</small></label>{% endfor %}</div></div>
-  <div class="field"><label for="legal_id">NINEA / RCCM (facultatif)</label><input id="legal_id" name="legal_id" maxlength="60"></div>
-  {% endif %}
   <button class="btn btn-lg btn-block" type="submit">Recevoir mon lien de validation</button>
 </form>
-<p class="center muted small" style="margin-top:1.4rem">Déjà inscrit ? <a href="{{ url_for('auth.login') }}">Connexion</a></p>
+<p class="center muted small" style="margin-top:1.4rem">Déjà inscrit ? <a href="{{ url_for('auth.login') }}">Connexion</a> · <a href="{{ url_for('auth.activation_resend') }}">Lien non reçu ?</a></p>
 {% endblock %}

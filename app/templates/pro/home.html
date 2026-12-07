@@ -1,8 +1,14 @@
 {% extends "layouts/dashboard.html" %}
 {% from "partials/macros.html" import csrf, page_head, badge, est_status, empty %}
+{% from "socle/drawer.html" import drawer, drawer_button %}
+{% from "socle/territory.html" import territory_fields %}
 {% block title %}Espace professionnel{% endblock %}
 {% block main %}
-{% call page_head('Espace professionnel', 'Vos comptes, vos établissements et vos postes de travail') %}{% endcall %}
+{% set creatable = accounts_list | selectattr('qualification_status', 'in', ['qualified', 'pending', 'review']) | list %}
+{% call page_head('Espace professionnel', 'Vos structures (restaurant, fast-food, commerce…), leurs établissements et vos postes de travail') %}
+  <div class="drawer-actions">{{ drawer_button('d-structure', 'Nouvelle structure', 'fa-store', 'btn btn-outline' if accounts_list else 'btn') }}
+  {% if creatable %}{{ drawer_button('d-etablissement', 'Nouvel établissement', 'fa-plus') }}{% endif %}</div>
+{% endcall %}
 {% if establishments %}
 <div class="est-grid">{% for e in establishments %}
   <div class="est-card"><div class="est-cover" style="--c:{{ e.accent }};height:80px"><span class="est-logo">{{ e.name | initials }}</span></div>
@@ -13,28 +19,30 @@
 {% endfor %}</div>
 {% else %}{{ empty('fa-store', 'Aucun établissement pour le moment.') }}{% endif %}
 
-<div class="grid g2" style="margin-top:1.5rem;align-items:start">
-  <div class="card"><div class="card-head"><h3>Mes comptes professionnels</h3></div>
-    {% if accounts_list %}<div class="table-wrap"><table class="table"><tbody>{% for a in accounts_list %}<tr>
-      <td><a href="{{ url_for('pro.account', account_id=a.id) }}"><strong>{{ a.name }}</strong></a><div class="small muted">{{ seller_classes[a.seller_class] }} · {% for c in a.activity_codes %}{{ activity_map[c].name if c in activity_map else c }}{{ ', ' if not loop.last }}{% endfor %}</div></td>
-      <td>{{ badge(a.qualification_status) }}</td></tr>{% endfor %}</tbody></table></div>
-    {% else %}<div class="card-body muted">Aucun compte professionnel.</div>{% endif %}
-    <div class="card-body"><details class="inline"><summary><i class="fa-solid fa-plus"></i> Nouveau compte professionnel</summary>
-      <form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="account">
-        <div class="grid g2"><div class="field"><label>Nom commercial</label><input name="name" required></div>
-          <div class="field"><label>Catégorie</label><select name="seller_class">{% for k, v in seller_classes.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
-          <div class="field"><label>NINEA / RCCM</label><input name="legal_id"></div><div class="field"><label>Téléphone</label><input name="phone"></div></div>
-        <div class="field"><label>Activités</label><div class="grid g2">{% for a in activities %}<label class="opt"><input type="checkbox" name="activity_codes" value="{{ a.code }}"> {{ a.name }}</label>{% endfor %}</div></div>
-        <button class="btn">Créer le compte</button></form></details></div>
-  </div>
-  {% set creatable = accounts_list | selectattr('qualification_status', 'in', ['qualified', 'pending', 'review']) | list %}
-  <div class="card card-body"><h3>Créer un établissement</h3>
-    {% if creatable %}<form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="establishment">
-      <div class="field"><label>Compte</label><select name="account_id">{% for a in creatable %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select></div>
-      <div class="field"><label>Nom de l'établissement</label><input name="name" required></div>
-      <div class="field"><label>Activités (parmi celles déclarées sur le compte)</label><div class="grid g2">{% for a in activities %}<label class="opt"><input type="checkbox" name="activity_codes" value="{{ a.code }}"> {{ a.name }}</label>{% endfor %}</div></div>
-      <button class="btn">Créer</button>
-      <p class="small muted">La publication n'est possible qu'après qualification alimentaire du compte par Y-Food.</p></form>
-    {% else %}<p class="muted">Créez d'abord un compte professionnel.</p>{% endif %}</div>
+<div class="card" style="margin-top:1.5rem"><div class="card-head"><h3>Mes structures</h3></div>
+  {% if accounts_list %}<div class="table-wrap"><table class="table"><tbody>{% for a in accounts_list %}<tr>
+    <td><a href="{{ url_for('pro.account', account_id=a.id) }}"><strong>{{ a.name }}</strong></a><div class="small muted">{{ seller_classes[a.seller_class] }} · {% for c in a.activity_codes %}{{ activity_map[c].name if c in activity_map else c }}{{ ', ' if not loop.last }}{% endfor %}</div></td>
+    <td>{{ badge(a.qualification_status) }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<div class="card-body muted">Aucune structure : « Nouvelle structure » pour vendre sur Y-Food. Vous pouvez en créer plusieurs, toutes liées à votre compte.</div>{% endif %}
 </div>
+
+{% call drawer('d-structure', 'Nouvelle structure', 'fa-store', "Restaurant, fast-food, commerce, producteur… Elle est liée à votre compte ; Y-Food la qualifie avant toute publication. Vous pourrez en créer d'autres.") %}
+  <form class="form" method="post" data-ajax>{{ csrf() }}<input type="hidden" name="action" value="account">
+    <div class="field"><label for="s-name">Nom commercial</label><input id="s-name" name="name" required minlength="2" maxlength="160"></div>
+    <div class="field"><label for="s-class">Catégorie</label><select id="s-class" name="seller_class">{% for k, v in seller_classes.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+    <div class="grid g2"><div class="field"><label for="s-legal">NINEA / RCCM (facultatif)</label><input id="s-legal" name="legal_id" maxlength="60"></div><div class="field"><label for="s-phone">Téléphone</label><input id="s-phone" name="phone" inputmode="tel"></div></div>
+    <fieldset><legend>Activités (au moins une)</legend><div class="grid g2">{% for a in activities %}<label class="opt"><input type="checkbox" name="activity_codes" value="{{ a.code }}"> {{ a.name }}</label>{% endfor %}</div></fieldset>
+    <button class="btn" type="submit">Créer la structure</button></form>
+{% endcall %}
+{% if creatable %}
+{% call drawer('d-etablissement', 'Nouvel établissement', 'fa-plus', "Un lieu de vente d'une de vos structures. La publication n'est possible qu'après qualification alimentaire de la structure.") %}
+  <form class="form" method="post" data-ajax>{{ csrf() }}<input type="hidden" name="action" value="establishment">
+    <div class="field"><label for="e-acc">Structure</label><select id="e-acc" name="account_id">{% for a in creatable %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="e-name">Nom de l'établissement</label><input id="e-name" name="name" required></div>
+    {{ territory_fields(senegal_options) }}
+    <div class="field"><label for="e-addr">Adresse complète *</label><input id="e-addr" name="address" required minlength="8" placeholder="Quartier, rue, numéro, repère"></div>
+    <fieldset><legend>Activités (parmi celles de la structure)</legend><div class="grid g2">{% for a in activities %}<label class="opt"><input type="checkbox" name="activity_codes" value="{{ a.code }}"> {{ a.name }}</label>{% endfor %}</div></fieldset>
+    <button class="btn" type="submit">Créer l'établissement</button></form>
+{% endcall %}
+{% endif %}
 {% endblock %}

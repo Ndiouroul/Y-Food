@@ -45,7 +45,7 @@
           <p class="small muted">Le paiement est confirmé par l'opérateur ou vérifié par l'établissement ; la préparation démarre ensuite.</p>
         {% endif %}
         <form class="row" method="post" action="{{ url_for('public.pay', number=order.number) }}">{{ csrf() }}
-          <select name="method">{% if est.wave_number %}<option value="wave">Wave</option>{% endif %}{% if est.orange_money_number %}<option value="orange_money">Orange Money</option>{% endif %}{% if wallet is not none and wallet >= order.total %}<option value="gpu_wallet">Rémunération GPU ({{ wallet | fcfa }})</option>{% endif %}</select>
+          <select name="method">{% if est.wave_number %}<option value="wave">Wave</option>{% endif %}{% if est.orange_money_number %}<option value="orange_money">Orange Money</option>{% endif %}</select>
           <button class="btn btn-outline btn-sm">{{ 'Changer de moyen' if pending_payment else 'Payer' }}</button></form>
       </div>
       {% endif %}

@@ -91,32 +91,27 @@ def _haversine(lat1, lng1, lat2, lng2):
 
 
 def check_destination(est, data):
-    """Destination fournie par le client, limitée au nécessaire et contrôlée contre la zone desservie."""
+    """Destination du client : région → département → commune (référentiel national de Y-Transit) et adresse
+    complète ; contrôlée contre les communes desservies par l'établissement. Aucune coordonnée GPS saisie."""
+    from ..socle import senegal
     if not configured() or not est.delivery:
         raise DomainError("La livraison n'est pas disponible pour cet établissement.")
     address = (data.get("address") or "").strip()[:240]
-    commune = (data.get("commune_code") or "").strip().upper()[:20]
-    try:
-        lat = float(data["lat"]) if data.get("lat") not in (None, "") else None
-        lng = float(data["lng"]) if data.get("lng") not in (None, "") else None
-    except (TypeError, ValueError):
-        raise DomainError("Coordonnées de livraison invalides.")
-    if lat is not None and not (-90 <= lat <= 90 and -180 <= lng <= 180):
-        raise DomainError("Coordonnées de livraison invalides.")
-    if len(address) < 5:
-        raise DomainError("Adresse de livraison requise.")
-    if not commune and lat is None:
-        raise DomainError("Indiquez la commune ou partagez votre position.")
-    if est.delivery_communes and commune and commune not in est.delivery_communes:
+    found = senegal.resolve(data.get("region"), data.get("department"), data.get("commune_code"))
+    if not found:
+        raise DomainError("Choisissez la région, le département et la commune de livraison.")
+    region, department, commune_name, commune = found
+    if len(address) < 8:
+        raise DomainError("Indiquez l'adresse complète de livraison (rue ou quartier, numéro, repère).")
+    if est.delivery_communes and commune not in est.delivery_communes:
         raise DomainError("Cette commune n'est pas desservie par l'établissement.")
-    if lat is not None and est.lat is not None and _haversine(est.lat, est.lng, lat, lng) > est.delivery_radius_km:
-        raise DomainError(f"Adresse hors de la zone de livraison ({est.delivery_radius_km:g} km).")
     name = (data.get("recipient_name") or "").strip()[:120]
     phone = clean_phone(data.get("recipient_phone"), required=True)
     if len(name) < 2:
         raise DomainError("Nom du destinataire requis.")
-    return {"address": address, "commune_code": commune, "lat": lat, "lng": lng, "recipient_name": name,
-            "recipient_phone": phone, "instructions": (data.get("instructions") or "").strip()[:300]}
+    return {"address": address, "commune_code": commune, "commune": commune_name, "department": department,
+            "region": region, "lat": None, "lng": None, "recipient_name": name, "recipient_phone": phone,
+            "instructions": (data.get("instructions") or "").strip()[:300]}
 
 
 def _pickup(est):

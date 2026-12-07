@@ -379,3 +379,77 @@ Y-Food reprend un socle technique modulaire proche de Y-Shops, tout en
 introduisant les entités et flux propres aux activités alimentaires.
 L'intégration Y-Transit est isolée dans un adaptateur afin de préserver
 l'indépendance des deux projets et de permettre leur évolution séparée.
+
+# Annexe — Pile de données et préparation de la version 2
+
+*Ajoutée le 2026-12-06. Décision du propriétaire. Règles communes : `readme_cons.md` §35.*
+
+## Trois systèmes de données, propres à Y-Food
+
+La pile Docker de Y-Food a **ses propres** instances. Aucune base n'est partagée avec un autre projet.
+
+- **PostgreSQL** : la source de vérité, avec une base séparée pour la comptabilité. Toute écriture métier commence ici.
+- **SeaweedFS**, bucket `yfood-files` : tous les fichiers (photos des articles et des établissements, factures d'achat, documents des comptes professionnels). Ce stockage est toujours actif (`YF_STORAGE_BACKEND=s3` par défaut). Les fichiers sont servis par l'application après contrôle d'accès. Y-GPU les lit par un lien signé qui expire après 15 minutes (`/media/t`). À l'initialisation, les fichiers de l'ancien stockage local sont repris dans le bucket sans rien écraser.
+- **ArangoDB**, base `yfood` : les **relations entre entités**. C'est une projection de PostgreSQL, réconciliée par le worker toutes les `GRAPH_SYNC_SECONDS` (300 s par défaut) et reconstructible à tout moment. Une panne d'ArangoDB ne bloque aucune opération.
+
+Identifiants dans `.env` (générés par `socle/integrate_datastack.py`, mode 600) : `YF_SEAWEED_ACCESS_KEY`, `YF_SEAWEED_SECRET_KEY`, `YF_ARANGO_PASSWORD`. La configuration S3 de SeaweedFS (`seaweedfs-s3.local.json`) est générée et n'est pas versionnée. Les sauvegardes chiffrées comprennent PostgreSQL, le bucket et l'export JSONL du graphe.
+
+## Graphe des relations (`services/graph.py`, graphe `yfood`)
+
+Le graphe ne contient aucune donnée personnelle : ni e-mail, ni téléphone, ni nom de personne, ni adresse, ni coordonnées, ni montant de paiement. Le test `tests/test_graph.py` le vérifie.
+
+Sommets :
+
+| Collection | Table source | Attributs copiés |
+|---|---|---|
+| `users` | `User` | state |
+| `accounts` | `BusinessAccount` | seller_class, qualification_status, plan_code |
+| `establishments` | `Establishment` | slug, name, commune_code |
+| `sections` | `MenuSection` | name, active |
+| `items` | `Item` | name, category_code, kind, availability |
+| `orders` | `Order` | number, mode, status, created_at |
+| `subscriptions` | `Subscription` | plan_code, status, start_at, end_at |
+| `suppliers` | `Supplier` | name, active |
+| `ingredients` | `Ingredient` | name, unit, active |
+| `supply_orders` | `SupplyOrder` | number, status, created_at |
+
+Arêtes :
+
+| Relation | Sens | Source (clé → clé) |
+|---|---|---|
+| `owned_by` | `accounts` → `users` | `BusinessAccount` (id → owner_user_id) |
+| `operates` | `accounts` → `establishments` | `Establishment` (account_id → id) |
+| `works_at` | `users` → `establishments` | `StaffMember` (user_id → establishment_id) |
+| `section_of` | `sections` → `establishments` | `MenuSection` (id → establishment_id) |
+| `sells` | `establishments` → `items` | `Item` (establishment_id → id) |
+| `in_section` | `items` → `sections` | `Item` (id → section_id) |
+| `ordered_from` | `orders` → `establishments` | `Order` (id → establishment_id) |
+| `placed` | `users` → `orders` | `Order` (customer_user_id → id) |
+| `contains` | `orders` → `items` | `OrderLine` (order_id → item_id) |
+| `subscribed` | `accounts` → `subscriptions` | `Subscription` (account_id → id) |
+| `supplies` | `suppliers` → `establishments` | `Supplier` (id → establishment_id) |
+| `is_establishment` | `suppliers` → `establishments` | `Supplier` (id → linked_establishment_id) |
+| `stocks` | `establishments` → `ingredients` | `Ingredient` (establishment_id → id) |
+| `uses` | `items` → `ingredients` | `RecipeLine` (item_id → ingredient_id) |
+| `rated` | `orders` → `establishments` | `Rating` (order_id → establishment_id) |
+| `favorite` | `users` → `establishments` | `Favorite` (user_id → establishment_id) |
+| `buys` | `establishments` → `supply_orders` | `SupplyOrder` (buyer_establishment_id → id) |
+| `sells_supply` | `supply_orders` → `establishments` | `SupplyOrder` (id → supplier_establishment_id) |
+
+Lecture des relations : `graph.neighbors("<collection>", "<id>", depth)`.
+
+## Version 2 : architecture hexagonale
+
+La version 2 réorganisera Y-Food en ports et adaptateurs, selon la cible commune de `readme_cons.md` §35.4 :
+- `domain/` : règles métier en Python pur ;
+- `application/` : cas d'usage ;
+- `ports/` : interfaces ;
+- `adapters/` : PostgreSQL, SeaweedFS, ArangoDB, Y-GPU, paiements, e-mail, comptabilité, web.
+
+Pour la migration :
+- le module de stockage actuel devient l'adaptateur SeaweedFS du port `FileStore` ;
+- `services/graph.py` devient la déclaration du graphe côté domaine et l'adaptateur ArangoDB du port `RelationGraph` ;
+- les modules `services/*.py` se répartissent entre `domain/` et `application/` ;
+- les tests actuels restent le filet de sécurité de la migration.
+
+La pile de données ne change pas.

@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from ..db import Session
 from ..models import (ApiRequestLog, AuditLog, BusinessAccount, Establishment, Item, JobRun, Order, OutboxEvent,
                       RoleAssignment, User, ValidationJob)
-from ..services import (access, accounting_client, accounts, gpu, identity, orders, payments, quality, referentials,
+from ..services import (access, accounting_client, accounts, identity, orders, payments, quality, referentials,
                         settings, stats, transit, validation)
 from ..utils import DomainError, utcnow
 from .helpers import base_url
@@ -41,8 +41,7 @@ def render(template, **ctx):
 def home():
     return render("admin/home.html", s=stats.platform_overview(),
                   to_qualify=len(accounts.accounts_to_qualify()), to_review=len(validation.review_queue()),
-                  pending_payments=len(payments.platform_pending()),
-                  withdrawals=len(gpu.withdrawals(status="requested")))
+                  pending_payments=len(payments.platform_pending()))
 
 
 # ------------------------------------------------------------------ qualification alimentaire
@@ -169,14 +168,10 @@ def payments_page():
         if f.get("action") == "confirm":
             payments.confirm_platform_payment(g.user, f.get("payment_id"), f.get("reference"))
             flash("Paiement confirmé.", "success")
-        elif f.get("action") == "withdrawal":
-            gpu.process_withdrawal(g.user, f.get("withdrawal_id"), f.get("outcome"), f.get("receipt", ""),
-                                   f.get("note", ""))
-            flash("Retrait traité.", "success")
         return redirect(url_for("admin.payments_page"))
-    pending, wds = payments.platform_pending(), gpu.withdrawals()
-    ids = {p.payer_user_id for p in pending} | {w.user_id for w in wds}
-    return render("admin/payments.html", pending=pending, methods=payments.METHODS, withdrawals=wds,
+    pending = payments.platform_pending()
+    ids = {p.payer_user_id for p in pending}
+    return render("admin/payments.html", pending=pending, methods=payments.METHODS,
                   users={u.id: u for u in Session.scalars(select(User).where(User.id.in_(ids or {""})))},
                   account_names={a.id: a.name for a in Session.scalars(select(BusinessAccount).where(
                       BusinessAccount.id.in_({p.account_id for p in pending} or {""})))})
@@ -272,7 +267,8 @@ def observability():
     need("admin", "support")
     from ..services import platform
     if request.method == "POST":
-        need("admin")
+        if not g.user.is_system:  # sauvegardes : administrateur système (dashwood) uniquement
+            abort(403)
         platform.request_action(g.user, request.form.get("action", ""), request.form.get("name", ""))
         flash("Demande transmise au worker de sauvegarde.", "success")
         return redirect(url_for("admin.observability"))
@@ -284,8 +280,8 @@ def observability():
                   outbox=Session.scalar(select(func.count()).select_from(OutboxEvent)) or 0,
                   last_events=Session.scalars(select(OutboxEvent).order_by(OutboxEvent.seq.desc()).limit(30)).all(),
                   accounting=accounting_client.call("status", {}, g.user) if access.has_role(g.user, "admin")
-                  else None, backups=platform.overview(), can_run_backups=access.has_role(g.user, "admin"),
-                  acc_backups=_safe_call("backups") if access.has_role(g.user, "admin") else None)
+                  else None, backups=platform.overview() if g.user.is_system else None, can_run_backups=g.user.is_system,
+                  acc_backups=_safe_call("backups") if g.user.is_system else None)
 
 
 def _safe_call(op):
@@ -293,3 +289,14 @@ def _safe_call(op):
         return accounting_client.call(op, {}, g.user)
     except Exception:
         return None
+
+
+@bp.route("/validations-ia")
+def ai_reviews():
+    """Validation par l'IA (Y-GPU) des structures, établissements et autres éléments créés ou modifiés."""
+    need("admin", "moderator")
+    from ..socle import autoreview
+    status = request.args.get("statut") or None
+    return render("admin/ai_reviews.html", rows=autoreview.recent(Session, 300, status),
+                  labels=autoreview.STATUS_LABELS, current=status or "",
+                  filters=("rejected", "review_required", "pending", "unavailable", "accepted"))

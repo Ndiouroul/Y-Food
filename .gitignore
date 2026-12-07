@@ -27,3 +27,6 @@ monitoring/token
 .env
 .backup.env
 .env.bak*
+
+# Configuration S3 générée (secrets)
+seaweedfs-s3.local.json

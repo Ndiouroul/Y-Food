@@ -9,7 +9,7 @@ from yfood.models import JobRun, RoleAssignment, User
 from yfood.socle import migrations
 from yfood.utils import utcnow
 
-from .conftest import login, make_staff
+from .conftest import PWD, login, make_staff
 
 
 def test_migrations_registered(app):
@@ -115,3 +115,12 @@ def test_accounting_replay(app):
     accounting_client._local()
     assert AccSession.get(ProcessedEvent, ev.id).status in ("ignored", "posted")
     AccSession.remove()
+
+
+def test_login_by_pseudo_only(client, app):
+    """L'email ne sert qu'à la validation de l'inscription : la connexion se fait par nom d'utilisateur."""
+    client.post("/connexion", data={"identifier": "direction@test.local", "password": PWD})
+    with client.session_transaction() as sess:
+        assert "uid" not in sess
+    r = client.post("/connexion", data={"identifier": "DashWood", "password": PWD})
+    assert r.status_code == 302 and "/connexion" not in r.headers["Location"]

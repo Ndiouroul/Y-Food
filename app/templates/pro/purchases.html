@@ -1,32 +1,37 @@
 {% extends "layouts/dashboard.html" %}
 {% from "partials/macros.html" import csrf, page_head, badge, empty %}
+{% from "socle/drawer.html" import drawer, drawer_button %}
 {% block title %}Achats & dépenses{% endblock %}
 {% block main %}
-{% call page_head('Achats & dépenses', 'Fournisseurs, réceptions de denrées, règlements et charges d\'exploitation') %}{% endcall %}
-<div class="grid g2" style="align-items:start">
-  {% if 'purchases.manage' in perms %}
-  <form class="card card-body form" method="post">{{ csrf() }}<input type="hidden" name="action" value="purchase"><h3>Nouvel achat</h3>
-    <select name="supplier_id" required><option value="">Fournisseur…</option>{% for s in suppliers if s.active %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select>
-    {% for n in range(5) %}<div class="grid g4" style="grid-template-columns:2fr 1fr 1fr 1fr"><select name="ing_{{ n }}"><option value="">Ingrédient…</option>{% for i in ingredients %}<option value="{{ i.id }}">{{ i.name }} ({{ units[i.unit] }})</option>{% endfor %}</select><input name="qty_{{ n }}" placeholder="Qté"><select name="unit_{{ n }}"><option value="">unité</option>{% for k, v in units.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select><input name="cost_{{ n }}" placeholder="Prix unitaire"></div>
-      <div class="grid g2" style="margin-bottom:.4rem"><input name="lot_{{ n }}" placeholder="Lot (si suivi)"><input type="date" name="expiry_{{ n }}"></div>{% endfor %}
-    <button class="btn btn-sm">Créer l'achat</button></form>
-  {% endif %}
-  <div class="stack">
-    {% if 'purchases.manage' in perms %}<div class="card"><div class="card-head"><h3>Fournisseurs</h3></div><div class="table-wrap"><table class="table"><tbody>{% for s in suppliers %}<tr><td><strong>{{ s.name }}</strong>{% if s.linked_establishment_id %} <span class="badge sky">Y-Food</span>{% endif %}<div class="small muted">{{ s.phone }}</div></td><td>{{ badge('active' if s.active else 'disabled') }}</td></tr>{% else %}<tr><td class="muted">Aucun fournisseur.</td></tr>{% endfor %}</tbody></table></div>
-      <div class="card-body"><form class="row" method="post">{{ csrf() }}<input type="hidden" name="action" value="supplier"><input name="name" placeholder="Nom" required class="grow"><input name="phone" placeholder="Téléphone" style="width:140px"><button class="btn btn-sm">Ajouter</button></form></div></div>{% endif %}
-    {% if 'establishment.manage' in perms %}<form class="card card-body form" method="post">{{ csrf() }}<input type="hidden" name="action" value="expense"><h3>Dépense</h3>
-      <div class="grid g2"><select name="category">{% for k, v in categories.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select><input name="label" placeholder="Libellé" required><input name="amount" placeholder="Montant" required><select name="method">{% for m in pay_methods %}<option value="{{ m }}">{{ methods.get(m, m) }}</option>{% endfor %}</select></div>
-      <button class="btn btn-sm">Enregistrer</button></form>{% endif %}
+{% set buy = 'purchases.manage' in perms %}{% set spend = 'establishment.manage' in perms %}
+{% call page_head('Achats & dépenses', "Factures d'achat de denrées (un lot par ligne : le plus ancien est consommé d'abord), fournisseurs et charges d'exploitation") %}
+  <div class="drawer-actions">
+    {% if buy %}{{ drawer_button('d-fournisseur', 'Nouveau fournisseur', 'fa-truck', 'btn btn-outline') }}{% endif %}
+    {% if spend %}{{ drawer_button('d-depense', 'Nouvelle dépense', 'fa-receipt', 'btn btn-outline') }}{% endif %}
+    {% if buy %}<form method="post" class="inline-form">{{ csrf() }}<input type="hidden" name="action" value="new"><button class="btn" type="submit"><i class="fa-solid fa-file-invoice"></i> Nouvelle facture</button></form>{% endif %}
   </div>
-</div>
-{% if 'purchases.manage' in perms %}
-<div class="card" style="margin-top:1rem"><div class="card-head"><h3>Achats</h3></div>{% if purchases %}<div class="table-wrap"><table class="table"><thead><tr><th>N°</th><th>Fournisseur</th><th>Lignes</th><th class="right">Total</th><th>État</th><th></th></tr></thead><tbody>
-  {% for p in purchases %}<tr><td class="mono">{{ p.number }}</td><td>{{ p.supplier.name }}</td><td class="small">{% for l in p.lines %}{{ l.name }} {{ l.quantity }} {{ units.get(l.unit, l.unit) }}{{ ', ' if not loop.last }}{% endfor %}</td><td class="right">{{ p.total | fcfa }}</td>
-    <td>{{ badge(p.status) }} {% if p.status == 'received' %}{{ badge('paid' if p.paid else 'unpaid') }}{% endif %}</td>
-    <td>{% if p.status == 'draft' %}<form class="row" method="post">{{ csrf() }}<input type="hidden" name="purchase_id" value="{{ p.id }}"><input type="hidden" name="action" value="receive"><select name="paid"><option value="0">À payer</option><option value="1">Payé</option></select><select name="method">{% for m in pay_methods %}<option value="{{ m }}">{{ methods.get(m, m) }}</option>{% endfor %}</select><button class="btn btn-sm">Réceptionner</button></form>
-      <form method="post">{{ csrf() }}<input type="hidden" name="purchase_id" value="{{ p.id }}"><button class="btn btn-sm btn-ghost" name="action" value="cancel">Annuler</button></form>
-      {% elif p.status == 'received' and not p.paid %}<form class="row" method="post">{{ csrf() }}<input type="hidden" name="purchase_id" value="{{ p.id }}"><input type="hidden" name="action" value="pay"><select name="method">{% for m in pay_methods %}<option value="{{ m }}">{{ methods.get(m, m) }}</option>{% endfor %}</select><button class="btn btn-sm">Régler</button></form>{% endif %}
-      {% if p.invoice_key %}<a class="small" href="{{ p.invoice_key | media }}">Facture</a>{% elif p.status != 'cancelled' %}<form method="post" enctype="multipart/form-data" class="row">{{ csrf() }}<input type="hidden" name="purchase_id" value="{{ p.id }}"><input type="hidden" name="action" value="invoice"><input type="file" name="invoice" accept="image/*,application/pdf" style="max-width:160px"><button class="btn btn-sm btn-ghost">Joindre</button></form>{% endif %}</td></tr>{% endfor %}
-</tbody></table></div>{% else %}{{ empty('fa-cart-flatbed', 'Aucun achat.') }}{% endif %}</div>{% endif %}
-{% if 'establishment.manage' in perms %}<div class="card" style="margin-top:1rem"><div class="card-head"><h3>Dépenses</h3></div><div class="table-wrap"><table class="table"><tbody>{% for e in expenses %}<tr><td class="small">{{ e.created_at | dt }}</td><td>{{ categories.get(e.category) }}</td><td>{{ e.label }}</td><td class="right">{{ e.amount | fcfa }}</td><td class="small muted">{{ methods.get(e.method, e.method) }}</td></tr>{% else %}<tr><td class="muted">Aucune dépense.</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+{% endcall %}
+{% if buy %}
+<div class="card"><div class="card-head"><h3>Factures d'achat</h3></div>{% if purchases %}<div class="table-wrap"><table class="table"><thead><tr><th>N°</th><th>Fournisseur</th><th>Lignes</th><th class="right">Total</th><th>État</th></tr></thead><tbody>
+  {% for p in purchases %}<tr><td class="mono"><a href="{{ url_for('pro.purchase_detail', est_id=est.id, purchase_id=p.id) }}">{{ p.number }}</a></td><td>{{ p.supplier.name if p.supplier else '—' }}</td><td class="small">{% for l in p.lines %}{{ l.name }} {{ l.quantity }} {{ units.get(l.unit, l.unit) }}{{ ', ' if not loop.last }}{% endfor %}</td><td class="right">{{ p.total | fcfa }}</td>
+    <td>{{ badge(p.status) }} {% if p.status == 'received' %}{{ badge('paid' if p.paid else 'unpaid') }}{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}{{ empty('fa-cart-flatbed', 'Aucune facture : « Nouvelle facture ».') }}{% endif %}</div>
+<div class="card" style="margin-top:1rem"><div class="card-head"><h3>Fournisseurs</h3></div><div class="table-wrap"><table class="table"><tbody>{% for s in suppliers %}<tr><td><strong>{{ s.name }}</strong>{% if s.linked_establishment_id %} <span class="badge sky">Y-Food</span>{% endif %}<div class="small muted">{{ s.phone }}</div></td><td>{{ badge('active' if s.active else 'disabled') }}</td></tr>{% else %}<tr><td class="muted">Aucun fournisseur.</td></tr>{% endfor %}</tbody></table></div></div>
+{% endif %}
+{% if spend %}<div class="card" style="margin-top:1rem"><div class="card-head"><h3>Dépenses</h3></div><div class="table-wrap"><table class="table"><tbody>{% for e in expenses %}<tr><td class="small">{{ e.created_at | dt }}</td><td>{{ categories.get(e.category) }}</td><td>{{ e.label }}</td><td class="right">{{ e.amount | fcfa }}</td><td class="small muted">{{ methods.get(e.method, e.method) }}</td></tr>{% else %}<tr><td class="muted">Aucune dépense.</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+
+{% if buy %}{% call drawer('d-fournisseur', 'Nouveau fournisseur', 'fa-truck') %}
+  <form class="form" method="post" data-ajax>{{ csrf() }}<input type="hidden" name="action" value="supplier">
+    <div class="field"><label for="s-name">Nom</label><input id="s-name" name="name" required minlength="2"></div>
+    <div class="field"><label for="s-phone">Téléphone</label><input id="s-phone" name="phone" inputmode="tel"></div>
+    <button class="btn" type="submit">Ajouter le fournisseur</button></form>
+{% endcall %}{% endif %}
+{% if spend %}{% call drawer('d-depense', 'Nouvelle dépense', 'fa-receipt', "Charge d'exploitation (loyer, énergie, salaires…) : passée en comptabilité.") %}
+  <form class="form" method="post" data-ajax>{{ csrf() }}<input type="hidden" name="action" value="expense">
+    <div class="field"><label for="x-cat">Catégorie</label><select id="x-cat" name="category">{% for k, v in categories.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="x-label">Libellé</label><input id="x-label" name="label" required></div>
+    <div class="grid g2"><div class="field"><label for="x-amount">Montant (F)</label><input id="x-amount" name="amount" required inputmode="decimal"></div>
+    <div class="field"><label for="x-method">Moyen</label><select id="x-method" name="method">{% for m in pay_methods %}<option value="{{ m }}">{{ methods.get(m, m) }}</option>{% endfor %}</select></div></div>
+    <button class="btn" type="submit">Enregistrer la dépense</button></form>
+{% endcall %}{% endif %}
 {% endblock %}

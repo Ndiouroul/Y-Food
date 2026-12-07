@@ -166,7 +166,7 @@ def checkout(slug):
         mode = form.get("mode")
         delivery = None
         if mode == "delivery":
-            delivery = {k: form.get(k) for k in ("address", "commune_code", "lat", "lng", "recipient_name",
+            delivery = {k: form.get(k) for k in ("address", "region", "department", "commune_code", "recipient_name",
                                                  "recipient_phone", "instructions")}
         if form.get("step") == "estimate" and mode == "delivery":
             dest = transit.check_destination(est, delivery)
@@ -210,13 +210,10 @@ def _tracked(number):
 @bp.route("/commande/<number>")
 def track(number):
     order = _tracked(number)
-    from ..services import gpu
-    user = g.get("user")
     return render_template("public/track.html", order=order, est=order.establishment, labels=orders.LABELS,
                            events=orders.events(order), proposal=orders.pending_proposal(order),
                            mission=transit.mission_of(order), mission_labels=transit.STATUS_LABELS,
                            pending_payment=payments.pending_for_order(order), rating=quality.rating_of(order),
-                           wallet=gpu.balance(user.id) if user and order.customer_user_id == user.id else None,
                            methods=payments.METHODS)
 
 
@@ -239,17 +236,11 @@ def cancel(number):
 @bp.route("/commande/<number>/payer", methods=["POST"])
 def pay(number):
     order = _tracked(number)
-    if request.form.get("method") == "gpu_wallet":
-        if not g.get("user"):
-            abort(403)
-        payments.pay_order_with_wallet(g.user, order)
-        flash("Commande réglée avec votre rémunération GPU.", "success")
-    else:
-        if order.status in ("cancelled", "rejected") or order.payment_status == "paid":
-            raise DomainError("Commande close ou déjà réglée.")
-        payments.cancel_pending_for_order(order)
-        payments.create_order_payment(order, request.form.get("method"))
-        flash("Paiement initialisé : suivez les instructions ci-dessous.", "info")
+    if order.status in ("cancelled", "rejected") or order.payment_status == "paid":
+        raise DomainError("Commande close ou déjà réglée.")
+    payments.cancel_pending_for_order(order)
+    payments.create_order_payment(order, request.form.get("method"))
+    flash("Paiement initialisé : suivez les instructions ci-dessous.", "info")
     return redirect(url_for("public.track", number=number))
 
 

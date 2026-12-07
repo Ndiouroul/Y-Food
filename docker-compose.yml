@@ -7,14 +7,21 @@ name: y-food
 x-app-env: &app-env
   APP_ENV: ${APP_ENV:-development}
   SECRET_KEY: ${SECRET_KEY:?SECRET_KEY doit etre defini dans .env}
-  POSTGRES_DSN: postgresql+psycopg://${YF_POSTGRES_USER:-yfood}:${YF_POSTGRES_PASSWORD:?YF_POSTGRES_PASSWORD doit etre defini dans .env}@postgres:5432/${YF_POSTGRES_DB:-yfood}
-  ACCOUNTING_URL: http://accounting:8000
+  POSTGRES_DSN: postgresql+psycopg://${YF_POSTGRES_USER:-yfood}:${YF_POSTGRES_PASSWORD:?YF_POSTGRES_PASSWORD doit etre defini dans .env}@yfood-postgres:5432/${YF_POSTGRES_DB:-yfood}
+  ACCOUNTING_URL: http://yfood-accounting:8000
   ACCOUNTING_API_TOKEN: ${ACCOUNTING_API_TOKEN:?ACCOUNTING_API_TOKEN doit etre defini dans .env}
-  REDIS_URL: redis://redis:6379/0
+  REDIS_URL: redis://yfood-redis:6379/0
   STORAGE_PATH: /app/storage
-  STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
-  SEAWEED_ENDPOINT: ${YF_SEAWEED_ENDPOINT:-http://seaweedfs:8333}
+  STORAGE_BACKEND: ${YF_STORAGE_BACKEND:-s3}
+  SEAWEED_ENDPOINT: ${YF_SEAWEED_ENDPOINT:-http://yfood-seaweedfs:8333}
   SEAWEED_BUCKET: ${YF_SEAWEED_BUCKET:-yfood-files}
+  SEAWEED_SECRET_KEY: ${YF_SEAWEED_SECRET_KEY:?YF_SEAWEED_SECRET_KEY doit etre defini dans .env}
+  # Relations entre entités (projection de PostgreSQL, reconstruite à volonté) : ArangoDB.
+  ARANGO_URL: ${YF_ARANGO_URL:-http://yfood-arango:8529}
+  ARANGO_DB: ${YF_ARANGO_DB:-yfood}
+  ARANGO_USER: ${YF_ARANGO_USER:-root}
+  ARANGO_PASSWORD: ${YF_ARANGO_PASSWORD:?YF_ARANGO_PASSWORD doit etre defini dans .env}
+  SEAWEED_ACCESS_KEY: ${YF_SEAWEED_ACCESS_KEY:?YF_SEAWEED_ACCESS_KEY doit etre defini dans .env}
   PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:5004}
   KAFKA_BROKERS: ${YF_KAFKA_BROKERS:-}
   SEED_DEMO: ${SEED_DEMO:-false}
@@ -30,10 +37,10 @@ x-app-env: &app-env
 # Service comptable : sa propre base, et l'outbox opérationnelle en lecture seule.
 x-acc-env: &acc-env
   APP_ENV: ${APP_ENV:-development}
-  ACCOUNTING_DATABASE_URL: postgresql+psycopg://${ACC_POSTGRES_USER:-yfood_acc}:${ACC_POSTGRES_PASSWORD:?ACC_POSTGRES_PASSWORD doit etre defini dans .env}@accounting-db:5432/${ACC_POSTGRES_DB:-yfood_acc}
+  ACCOUNTING_DATABASE_URL: postgresql+psycopg://${ACC_POSTGRES_USER:-yfood_acc}:${ACC_POSTGRES_PASSWORD:?ACC_POSTGRES_PASSWORD doit etre defini dans .env}@yfood-accounting-db:5432/${ACC_POSTGRES_DB:-yfood_acc}
   ACCOUNTING_API_TOKEN: ${ACCOUNTING_API_TOKEN:?ACCOUNTING_API_TOKEN doit etre defini dans .env}
   ACCOUNTING_SIGNING_KEY: ${ACCOUNTING_SIGNING_KEY:?ACCOUNTING_SIGNING_KEY doit etre defini dans .env}
-  OPERATIONS_READ_DSN: postgresql+psycopg://yfood_outbox_reader:${OUTBOX_READER_PASSWORD:?OUTBOX_READER_PASSWORD doit etre defini dans .env}@postgres:5432/${YF_POSTGRES_DB:-yfood}
+  OPERATIONS_READ_DSN: postgresql+psycopg://yfood_outbox_reader:${OUTBOX_READER_PASSWORD:?OUTBOX_READER_PASSWORD doit etre defini dans .env}@yfood-postgres:5432/${YF_POSTGRES_DB:-yfood}
 
 x-hardening: &hardening
   read_only: true
@@ -43,7 +50,8 @@ x-hardening: &hardening
   restart: unless-stopped
 
 services:
-  postgres:
+  yfood-postgres:
+    container_name: yfood-postgres
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: ${YF_POSTGRES_DB:-yfood}
@@ -59,7 +67,8 @@ services:
       timeout: 5s
       retries: 20
 
-  accounting-db:
+  yfood-accounting-db:
+    container_name: yfood-accounting-db
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: ${ACC_POSTGRES_DB:-yfood_acc}
@@ -75,41 +84,55 @@ services:
       timeout: 5s
       retries: 20
 
-  redis:
+  yfood-redis:
+    container_name: yfood-redis
     image: redis:7-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     user: redis
     networks: [backend]
     <<: *hardening
 
-  # Bus d'événements (facultatif) : docker compose --profile events up, avec YF_KAFKA_BROKERS=redpanda:9092
+  # Bus d'événements (facultatif) : docker compose --profile events up, avec YF_KAFKA_BROKERS=yfood-redpanda:9092
   # (le worker relaie l'outbox vers le sujet KAFKA_TOPIC à chaque cycle)
-  redpanda:
+  yfood-redpanda:
+    container_name: yfood-redpanda
     profiles: ["events"]
     image: redpandadata/redpanda:v24.2.7
     command: ["redpanda", "start", "--smp=1", "--memory=1G", "--reserve-memory=0M", "--overprovisioned",
               "--check=false", "--node-id=0", "--kafka-addr=PLAINTEXT://0.0.0.0:9092",
-              "--advertise-kafka-addr=PLAINTEXT://redpanda:9092"]
+              "--advertise-kafka-addr=PLAINTEXT://yfood-redpanda:9092"]
     volumes: [redpanda_data:/var/lib/redpanda/data]
     networks: [backend]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
-  # Stockage objet (activer avec STORAGE_BACKEND=s3) : docker compose --profile s3 up
-  seaweedfs:
-    profiles: ["s3"]
+  # Relations entre entités : ArangoDB, toujours actif (projection de PostgreSQL, source de vérité).
+  yfood-arango:
+    container_name: yfood-arango
+    image: arangodb:3.12
+    environment:
+      ARANGO_ROOT_PASSWORD: ${YF_ARANGO_PASSWORD:?YF_ARANGO_PASSWORD doit etre defini dans .env}
+    volumes: [arango_data:/var/lib/arangodb3]
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  # Fichiers (images, PDF, pièces…) : SeaweedFS, toujours actif (pile de données Cons).
+  yfood-seaweedfs:
+    container_name: yfood-seaweedfs
     image: chrislusf/seaweedfs:3.80
     command: ["server", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json", "-dir=/data",
               "-master.volumeSizeLimitMB=1024"]
     volumes:
       - seaweed_data:/data
-      - ./seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+      - ./seaweedfs-s3.local.json:/etc/seaweedfs/s3.json:ro   # généré, non versionné (clés YF_SEAWEED_*)
     networks: [backend]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
   # Métriques (facultatif) : docker compose --profile monitoring up
-  prometheus:
+  yfood-prometheus:
+    container_name: yfood-prometheus
     profiles: ["monitoring"]
     image: prom/prometheus:v2.53.0
     volumes:
@@ -121,12 +144,14 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
-  bootstrap:
+  yfood-bootstrap:
+    container_name: yfood-bootstrap
     <<: *hardening
     build: {context: ., dockerfile: dockerfiles/Dockerfile.app}
     image: y-food/app:dev
     restart: "no"
     command: ["python", "-m", "yfood.bootstrap"]
+    volumes: [yfood_storage:/app/storage]
     env_file: [.env]
     environment:
       <<: [*app-env, *acc-env]
@@ -134,11 +159,12 @@ services:
       BOOTSTRAP_STRICT: ${BOOTSTRAP_STRICT:-true}
     networks: [backend, accounting]
     depends_on:
-      postgres: {condition: service_healthy}
-      accounting-db: {condition: service_healthy}
-      redis: {condition: service_started}
+      yfood-postgres: {condition: service_healthy}
+      yfood-accounting-db: {condition: service_healthy}
+      yfood-redis: {condition: service_started}
 
-  web:
+  yfood-web:
+    container_name: yfood-web
     <<: *hardening
     image: y-food/app:dev
     env_file: [.env]
@@ -152,10 +178,11 @@ services:
       opencore:
         aliases: [y-food]
     depends_on:
-      bootstrap: {condition: service_completed_successfully}
+      yfood-bootstrap: {condition: service_completed_successfully}
 
   # Tâches planifiées : réservations, propositions, menus, validations IA, missions Y-Transit, abonnements.
-  worker:
+  yfood-worker:
+    container_name: yfood-worker
     <<: *hardening
     image: y-food/app:dev
     command: ["python", "-m", "yfood.worker"]
@@ -168,9 +195,10 @@ services:
     networks: [backend, frontend, opencore]
     healthcheck: {disable: true}
     depends_on:
-      bootstrap: {condition: service_completed_successfully}
+      yfood-bootstrap: {condition: service_completed_successfully}
 
-  accounting:
+  yfood-accounting:
+    container_name: yfood-accounting
     <<: *hardening
     image: y-food/app:dev
     command: ["gunicorn", "--workers", "2", "-b", "0.0.0.0:8000", "yfood.accounting.app:create_app()"]
@@ -186,9 +214,10 @@ services:
       timeout: 5s
       retries: 3
     depends_on:
-      bootstrap: {condition: service_completed_successfully}
+      yfood-bootstrap: {condition: service_completed_successfully}
 
-  accounting-worker:
+  yfood-accounting-worker:
+    container_name: yfood-accounting-worker
     <<: *hardening
     image: y-food/app:dev
     command: ["python", "-m", "yfood.accounting.worker"]
@@ -201,7 +230,7 @@ services:
     networks: [backend, accounting]
     healthcheck: {disable: true}
     depends_on:
-      bootstrap: {condition: service_completed_successfully}
+      yfood-bootstrap: {condition: service_completed_successfully}
 
 networks:
   frontend:
@@ -215,6 +244,7 @@ networks:
     external: true
 
 volumes:
+  arango_data:
   yfood_backups:
   accounting_backups:
   postgres_data:

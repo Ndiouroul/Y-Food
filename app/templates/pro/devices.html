@@ -1,8 +1,9 @@
 {% extends "layouts/dashboard.html" %}
+{% from "socle/drawer.html" import drawer, drawer_button %}
 {% from "partials/macros.html" import csrf, page_head, badge, empty %}
 {% block title %}Appareils hors ligne{% endblock %}
 {% block main %}
-{% call page_head('Gestion locale hors connexion', 'Caisse, cuisine ou retrait sur un appareil qui continue de fonctionner sans réseau, puis se synchronise.') %}{% endcall %}
+{% call page_head('Gestion locale hors connexion', 'Caisse, cuisine ou retrait sur un appareil qui continue de fonctionner sans réseau, puis se synchronise.') %}<div class="drawer-actions">{% if 'devices.manage' in perms %}{{ drawer_button('d-appareil', 'Nouvel appareil', 'fa-tablet-screen-button', 'btn') }}{% endif %}</div>{% endcall %}
 {% if token %}<div class="card card-body" style="border:2px solid var(--mint)"><h3>Jeton de l'appareil (affiché une seule fois)</h3><code id="dev-token" class="mono" style="word-break:break-all">{{ token }}</code>
   <div class="row" style="margin-top:.6rem"><button class="btn btn-sm btn-outline" type="button" data-copy="#dev-token">Copier</button></div></div>{% endif %}
 <div class="grid g2" style="margin-top:1rem;align-items:start">
@@ -10,11 +11,15 @@
     <td class="right">{% if d.status == 'active' %}<form method="post">{{ csrf() }}<input type="hidden" name="action" value="revoke"><input type="hidden" name="device_id" value="{{ d.id }}"><button class="btn btn-sm btn-outline" data-confirm="Révoquer cet appareil ?">Révoquer</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
     {% else %}{{ empty('fa-tablet-screen-button', 'Aucun appareil.') }}{% endif %}</div>
   <div class="stack">
-    {% if 'devices.manage' in perms %}<form class="card card-body form" method="post">{{ csrf() }}<input type="hidden" name="action" value="register"><h3>Enregistrer un appareil</h3><input name="name" placeholder="Tablette caisse" required><button class="btn btn-sm">Créer le jeton</button><p class="small muted">L'appareil agit avec VOS permissions de poste, réévaluées à chaque synchronisation.</p></form>{% endif %}
+    
     <div class="card card-body"><h3>Intégration</h3>
       <dl class="kv small"><dt>Instantané</dt><dd class="mono">GET {{ api_base }}/api/v1/local/snapshot</dd><dt>Synchronisation</dt><dd class="mono">POST {{ api_base }}/api/v1/local/sync</dd><dt>Authentification</dt><dd class="mono">Authorization: Bearer &lt;jeton&gt;</dd></dl>
       <p class="small">Corps : <code>{"batch_key": "…", "operations": [{"key": "op-1", "op": "order.confirm", "order_id": "…", "expected_status": "received"}]}</code></p>
       <p class="small muted">Opérations : {{ operations | join(', ') }}. Chaque clé d'opération n'est appliquée qu'une fois ; un conflit (commande déjà traitée ailleurs) est renvoyé sans effet.</p></div>
   </div>
 </div>
+{% if 'devices.manage' in perms %}{% call drawer('d-appareil', 'Enregistrer un appareil', 'fa-tablet-screen-button', 'Un jeton est créé et affiché une seule fois.') %}
+  <form data-ajax class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="register"><div class="field"><label for="dv-name">Nom de l'appareil</label><input id="dv-name" name="name" placeholder="Tablette caisse" required></div><button class="btn" type="submit">Créer le jeton</button><p class="small muted">L'appareil agit avec VOS permissions de poste, réévaluées à chaque synchronisation.</p></form>
+{% endcall %}
+{% endif %}
 {% endblock %}

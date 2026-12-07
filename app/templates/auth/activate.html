@@ -1,14 +1,21 @@
 {% extends "auth/_layout.html" %}
-{% block title %}Activation du compte{% endblock %}
+{% block title %}Terminer l'inscription{% endblock %}
 {% block card %}
-<h1>Activez votre compte</h1>
-<p class="muted">Compte : <strong>{{ email }}</strong>. Choisissez vous-même votre pseudonyme et votre mot de passe : personne d'autre ne les connaîtra.</p>
-<form class="form" method="post">
+<h1>Terminez votre inscription</h1>
+<p class="muted">Email vérifié : <strong>{{ email }}</strong>.{% if pseudo %} Votre pseudo : <strong>{{ pseudo }}</strong>.{% endif %}</p>
+<form data-ajax class="form" method="post">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <div class="field"><label for="pseudo">Pseudonyme</label><input id="pseudo" name="pseudo" pattern="[A-Za-z0-9_.\-]{3,30}" required autocomplete="username"></div>
+  <input type="hidden" name="pro" value="{{ '1' if pro else '' }}">
+  <fieldset><legend>Données personnelles</legend>
+  <div class="grid g2"><div class="field"><label for="first_name">Prénom</label><input id="first_name" name="first_name" required minlength="2" autocomplete="given-name"></div>
+  <div class="field"><label for="last_name">Nom</label><input id="last_name" name="last_name" required minlength="2" autocomplete="family-name"></div></div>
+  <div class="field"><label for="phone">Téléphone (facultatif, utile pour vos commandes)</label><input id="phone" name="phone" inputmode="tel" autocomplete="tel" placeholder="+221 7X XXX XX XX"></div>
+  </fieldset>
+  <fieldset><legend>Identifiants de connexion</legend>
+  {% if not pseudo %}<div class="field"><label for="pseudo">Pseudo</label><input id="pseudo" name="pseudo" pattern="[A-Za-z0-9_.\-]{3,30}" required autocomplete="username"></div>{% endif %}
   <div class="field"><label for="password">Mot de passe (8 caractères min., lettres et chiffres)</label><input id="password" type="password" name="password" minlength="8" required autocomplete="new-password"></div>
   <div class="field"><label for="password2">Confirmation</label><input id="password2" type="password" name="password2" minlength="8" required autocomplete="new-password"></div>
-  <div class="field"><label for="phone">Téléphone (facultatif, utile pour vos commandes)</label><input id="phone" name="phone" inputmode="tel" autocomplete="tel" placeholder="+221 7X XXX XX XX"></div>
-  <button class="btn btn-lg btn-block" type="submit">Activer mon compte</button>
+  </fieldset>
+  <button class="btn btn-lg btn-block" type="submit">Terminer mon inscription</button>
 </form>
 {% endblock %}

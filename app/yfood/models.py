@@ -46,6 +46,8 @@ class User(Base):
     state: Mapped[str] = mapped_column(String(24), default="pending_activation", index=True)
     state_reason: Mapped[str] = mapped_column(Text, default="")
     is_owner: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Compte de l'administrateur système « dashwood » : créé au bootstrap, protégé, invisible (socle/sysaccount).
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False)
     first_name: Mapped[str] = mapped_column(String(80), default="")
     last_name: Mapped[str] = mapped_column(String(80), default="")
     phone: Mapped[str] = mapped_column(String(30), default="")
@@ -60,7 +62,8 @@ class User(Base):
     @property
     def display_name(self):
         name = f"{self.first_name} {self.last_name}".strip()
-        return name or self.pseudo or self.email.split("@")[0]
+        from .socle import sysaccount
+        return sysaccount.display_name(self, name or self.pseudo or self.email.split("@")[0])
 
 
 class ActivationToken(Base):
@@ -209,6 +212,8 @@ class Establishment(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     specialties: Mapped[str] = mapped_column(String(255), default="")
     address: Mapped[str] = mapped_column(String(255), default="")
+    region: Mapped[str] = mapped_column(String(80), default="")  # référentiel socle/senegal.py (Y-Transit)
+    department: Mapped[str] = mapped_column(String(80), default="")
     commune_code: Mapped[str] = mapped_column(String(20), default="")  # référentiel Y-Transit
     lat: Mapped[float | None] = mapped_column(Float, nullable=True)
     lng: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -721,6 +726,7 @@ class StockLot(Base):
     code: Mapped[str] = mapped_column(String(40))
     expiry_date = mapped_column(Date, nullable=True, index=True)
     quantity_remaining: Mapped[Decimal] = mapped_column(QTY, default=ZERO)
+    unit_cost: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), nullable=True)  # coût propre du lot (achat)
     created_at = created()
 
 
@@ -784,7 +790,9 @@ class Purchase(Base):
     id: Mapped[str] = pk("pur_")
     number: Mapped[str] = mapped_column(String(24), unique=True)
     establishment_id: Mapped[str] = fk("establishments.id", nullable=False)
-    supplier_id: Mapped[str] = fk("suppliers.id", nullable=False)
+    supplier_id: Mapped[str | None] = fk("suppliers.id")  # choisi sur la facture ; obligatoire à la réception
+    supplier_reference: Mapped[str] = mapped_column(String(60), default="")
+    note: Mapped[str] = mapped_column(String(255), default="")
     status: Mapped[str] = mapped_column(String(10), default="draft")  # draft | received | cancelled
     lines: Mapped[list] = mapped_column(JSON, default=list)  # [{ingredient_id, quantity, unit, unit_cost, lot, expiry}]
     total: Mapped[Decimal] = mapped_column(MONEY, default=ZERO)
@@ -877,6 +885,8 @@ class LocalOperation(Base):
 
 
 # =========================================================================== allocation GPU (readme_cons §5.1)
+# Tables historiques de l'ancienne allocation GPU : la gestion des GPU relève désormais entièrement de Y-GPU
+# (ordinateurs internes, application desktop). Conservées vides pour ne rien perdre ; plus aucun code ne les écrit.
 class GpuAllocation(Base):
     __tablename__ = "gpu_allocations"
     id: Mapped[str] = pk("gpu_")
@@ -1008,3 +1018,8 @@ Index("ix_items_est_avail", Item.establishment_id, Item.availability)
 Index("ix_holds_item_status", QuantityHold.item_id, QuantityHold.status)
 Index("ix_movements_ing_created", StockMovement.ingredient_id, StockMovement.created_at)
 Index("ix_order_events_order", OrderEvent.order_id, OrderEvent.created_at)
+
+
+# Validation par l'IA de tout élément créé ou modifié (socle/autoreview.py, services/reviews.py).
+from .socle.autoreview import make_model as _make_ai_review  # noqa: E402
+AIReview = _make_ai_review(Base)

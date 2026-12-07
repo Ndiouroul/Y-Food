@@ -1,8 +1,9 @@
 {% extends "layouts/dashboard.html" %}
+{% from "socle/drawer.html" import drawer, drawer_button %}
 {% from "partials/macros.html" import csrf, page_head, badge %}
 {% block title %}Référentiels{% endblock %}
 {% block main %}
-{% call page_head('Référentiels & packages', 'Modifiables sans toucher au code') %}{% endcall %}
+{% call page_head('Référentiels & packages', 'Modifiables sans toucher au code') %}<div class="drawer-actions">{{ drawer_button('d-type', 'Nouveau type', 'fa-utensils', 'btn btn-outline') }}{{ drawer_button('d-categorie', 'Nouvelle catégorie', 'fa-tags', 'btn') }}</div>{% endcall %}
 <h2>Packages</h2>
 <div class="grid g2">{% for p in plans %}<form class="card card-body form" method="post">{{ csrf() }}<input type="hidden" name="ref" value="plan"><input type="hidden" name="id" value="{{ p.id }}">
   <div class="row between"><input name="name" value="{{ p.name }}" class="grow"><span class="mono small">{{ p.code }}</span></div>
@@ -14,11 +15,17 @@
       <form class="form" method="post">{{ csrf() }}<input type="hidden" name="ref" value="activity"><input type="hidden" name="id" value="{{ a.id }}"><input name="name" value="{{ a.name }}"><select name="family">{% for k, v in families.items() %}<option value="{{ k }}" {{ 'selected' if a.family == k }}>{{ v }}</option>{% endfor %}</select>
         <div class="row">{% for k, v in kinds.items() %}<label class="opt"><input type="checkbox" name="allowed_kinds" value="{{ k }}" {{ 'checked' if k in a.allowed_kinds }}> {{ v }}</label>{% endfor %}</div>
         <select name="active"><option value="1">Actif</option><option value="0" {{ 'selected' if not a.active }}>Inactif</option></select><button class="btn btn-sm">Enregistrer</button></form></details>{% endfor %}
-    <details class="card card-body inline"><summary><i class="fa-solid fa-plus"></i> Nouveau type</summary><form class="form" method="post">{{ csrf() }}<input type="hidden" name="ref" value="activity"><input name="name" placeholder="Nom" required><input name="code" placeholder="code (facultatif)"><select name="family">{% for k, v in families.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select><div class="row">{% for k, v in kinds.items() %}<label class="opt"><input type="checkbox" name="allowed_kinds" value="{{ k }}"> {{ v }}</label>{% endfor %}</div><button class="btn btn-sm">Créer</button></form></details></div>
+    </div>
   <div><h2>Catégories alimentaires</h2>
     {% for c in categories %}<details class="card card-body inline" style="margin-bottom:.4rem"><summary>{{ c.name }} <span class="muted small">{{ c.code }} · {{ kinds[c.kind] }}</span>{% if not c.active %} {{ badge('disabled') }}{% endif %}</summary>
       <form class="form" method="post">{{ csrf() }}<input type="hidden" name="ref" value="category"><input type="hidden" name="id" value="{{ c.id }}"><input name="name" value="{{ c.name }}"><select name="kind">{% for k, v in kinds.items() %}<option value="{{ k }}" {{ 'selected' if c.kind == k }}>{{ v }}</option>{% endfor %}</select>
         <textarea name="keywords" rows="2">{{ c.keywords | join(', ') }}</textarea><select name="active"><option value="1">Active</option><option value="0" {{ 'selected' if not c.active }}>Inactive</option></select><button class="btn btn-sm">Enregistrer</button></form></details>{% endfor %}
-    <details class="card card-body inline"><summary><i class="fa-solid fa-plus"></i> Nouvelle catégorie</summary><form class="form" method="post">{{ csrf() }}<input type="hidden" name="ref" value="category"><input name="name" placeholder="Nom" required><input name="code" placeholder="code"><select name="kind">{% for k, v in kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select><textarea name="keywords" placeholder="mots-clés, séparés, par des virgules"></textarea><button class="btn btn-sm">Créer</button></form></details></div>
+    </div>
 </div>
+{% call drawer('d-type', "Nouveau type d'activité", 'fa-utensils', '') %}
+  <form data-ajax class="form" method="post">{{ csrf() }}<input type="hidden" name="ref" value="activity"><input name="name" placeholder="Nom" required><input name="code" placeholder="code (facultatif)"><select name="family">{% for k, v in families.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select><div class="row">{% for k, v in kinds.items() %}<label class="opt"><input type="checkbox" name="allowed_kinds" value="{{ k }}"> {{ v }}</label>{% endfor %}</div><button class="btn" type="submit">Créer</button></form>
+{% endcall %}
+{% call drawer('d-categorie', 'Nouvelle catégorie alimentaire', 'fa-tags', '') %}
+  <form data-ajax class="form" method="post">{{ csrf() }}<input type="hidden" name="ref" value="category"><input name="name" placeholder="Nom" required><input name="code" placeholder="code"><select name="kind">{% for k, v in kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select><textarea name="keywords" placeholder="mots-clés, séparés, par des virgules"></textarea><button class="btn" type="submit">Créer</button></form>
+{% endcall %}
 {% endblock %}

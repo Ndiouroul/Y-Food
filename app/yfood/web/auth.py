@@ -62,21 +62,14 @@ def logout():
 
 @bp.route("/inscription", methods=["GET", "POST"])
 def signup():
-    """Compte client (ou professionnel avec ?pro=1) : email → lien de validation → identifiants choisis."""
-    from ..services import referentials
-    pro_mode = request.values.get("pro") == "1"
+    """Inscription d'une personne : pseudo + email → lien de validation → inscription complétée. Une structure
+    professionnelle (restaurant, fast-food…) se crée ensuite depuis le compte (?pro=1 : on y conduit directement)."""
+    pro_intent = request.values.get("pro") == "1"
     if request.method == "POST":
         auth_limiter.check(f"signup:{client_ip()}")
-        pro = None
-        if pro_mode:
-            pro = {"name": request.form.get("business_name"), "seller_class": request.form.get("seller_class"),
-                   "activity_codes": request.form.getlist("activity_codes"), "legal_id": request.form.get("legal_id"),
-                   "phone": request.form.get("phone")}
-        identity.start_signup(request.form.get("email"), request.form.get("first_name"),
-                              request.form.get("last_name"), base_url(), pro=pro)
+        identity.start_signup(request.form.get("email"), request.form.get("pseudo"), base_url(), pro_intent)
         return render_template("auth/check_email.html", signup=True)
-    return render_template("auth/signup.html", pro=pro_mode, seller_classes=referentials.SELLER_CLASSES,
-                           activities=referentials.activities(), families=referentials.FAMILIES)
+    return render_template("auth/signup.html", pro=pro_intent)
 
 
 @bp.route("/activation/<token>", methods=["GET", "POST"])
@@ -84,15 +77,42 @@ def activate(token):
     try:
         _, user = identity.get_activation(token)
     except DomainError as exc:
-        return render_template("auth/link_invalid.html", message=str(exc)), 400
+        return render_template("auth/link_invalid.html", message=str(exc), resend_token=token), 400
+    pro_intent = request.values.get("pro") == "1"
     if request.method == "POST":
         auth_limiter.check(f"activate:{client_ip()}")
-        user = identity.activate(token, request.form.get("pseudo"), request.form.get("password"),
-                                 request.form.get("password2"), request.form.get("phone"))
+        user = identity.activate(token, request.form)
         login_session(user)
-        flash("Compte activé.", "success")
+        if pro_intent:
+            flash("Inscription terminée. Créez maintenant votre structure (restaurant, fast-food…).", "success")
+            return redirect(url_for("pro.home") + "#d-structure")
+        flash("Inscription terminée : bienvenue sur Y-Food !", "success")
         return redirect(home_for(user))
-    return render_template("auth/activate.html", email=user.email)
+    return render_template("auth/activate.html", email=user.email, pseudo=user.pseudo, pro=pro_intent)
+
+
+RESEND_MESSAGE = ("Si un compte en attente d'activation correspond, un nouveau lien vient d'être envoyé à son adresse "
+                  "email. Pensez à vérifier les courriers indésirables.")
+
+
+@bp.route("/activation/<token>/nouveau-lien", methods=["POST"])
+def activation_resend_token(token):
+    """Lien expiré ou remplacé : un nouveau lien est envoyé à l'adresse du compte."""
+    auth_limiter.check(f"resend:{client_ip()}")
+    identity.resend_from_token(token, base_url())
+    flash(RESEND_MESSAGE, "info")
+    return redirect(url_for("auth.login"))
+
+
+@bp.route("/activation/renvoyer", methods=["GET", "POST"])
+def activation_resend():
+    """« Je n'ai pas reçu mon lien d'activation » : nouvel envoi à partir de l'adresse email."""
+    if request.method == "POST":
+        auth_limiter.check(f"resend:{client_ip()}")
+        identity.resend_by_email(request.form.get("email"), base_url())
+        flash(RESEND_MESSAGE, "info")
+        return redirect(url_for("auth.login"))
+    return render_template("auth/activation_resend.html")
 
 
 @bp.route("/mot-de-passe/oublie", methods=["GET", "POST"])
@@ -160,27 +180,3 @@ def notifications():
     rows = Session.scalars(select(Notification).where(Notification.user_id == g.user.id)
                            .order_by(Notification.created_at.desc()).limit(100)).all()
     return render_template("auth/notifications.html", rows=rows)
-
-
-@bp.route("/compte/gpu", methods=["GET", "POST"])
-@login_required
-def gpu():
-    """Allocation de GPU au Workshop Cloud et rémunération (portefeuille distinct, retraits)."""
-    from ..services import gpu as gpu_svc
-    if request.method == "POST":
-        action = request.form.get("action")
-        if action == "register":
-            alloc = gpu_svc.register(g.user, request.form)
-            flash(f"GPU enregistré. Identifiant à renseigner dans l'agent Workshop : {alloc.id}", "success")
-        elif action in ("pause", "resume", "revoke"):
-            gpu_svc.set_allocation_status(g.user, request.form.get("allocation_id"),
-                                          {"pause": "paused", "resume": "active", "revoke": "revoked"}[action])
-            flash("Allocation mise à jour.", "success")
-        elif action == "withdraw":
-            gpu_svc.request_withdrawal(g.user, request.form.get("amount"), request.form.get("method"),
-                                       request.form.get("phone"))
-            flash("Demande de retrait enregistrée.", "success")
-        return redirect(url_for("auth.gpu"))
-    return render_template("auth/gpu.html", balance=gpu_svc.balance(g.user.id), allocations=gpu_svc.allocations(g.user),
-                           entries=gpu_svc.entries(g.user.id), withdrawals=gpu_svc.withdrawals(g.user),
-                           kinds=gpu_svc.KINDS)

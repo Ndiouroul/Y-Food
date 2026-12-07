@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "partials/macros.html" import csrf %}
+{% from "socle/territory.html" import territory_fields %}
 {% block title %}Commander · {{ est.name }}{% endblock %}
 {% block content %}
 {% set f = form %}
@@ -18,9 +19,8 @@
       </div>
       <details class="inline" {{ 'open' if f.get('mode') == 'delivery' }}><summary><i class="fa-solid fa-motorcycle"></i> Adresse de livraison (Y-Transit)</summary>
         <div class="grid g2">
-          <div class="field" style="grid-column:1/-1"><label for="address">Adresse</label><input id="address" name="address" value="{{ f.get('address', '') }}" maxlength="240" placeholder="Rue, quartier, repère"></div>
-          <div class="field"><label for="commune_code">Code commune</label><input id="commune_code" name="commune_code" value="{{ f.get('commune_code', '') }}" placeholder="DKR-PLT"></div>
-          <div class="field"><label>Position</label><div class="row"><input name="lat" value="{{ f.get('lat', '') }}" placeholder="Latitude" style="width:48%"><input name="lng" value="{{ f.get('lng', '') }}" placeholder="Longitude" style="width:48%"></div><button type="button" class="link-btn small" data-geo-fill><i class="fa-solid fa-location-crosshairs"></i> Utiliser ma position</button></div>
+          <div style="grid-column:1/-1">{{ territory_fields(senegal_options, f.get('region', ''), f.get('department', ''), f.get('commune_code', ''), required=False) }}</div>
+          <div class="field" style="grid-column:1/-1"><label for="address">Adresse complète</label><input id="address" name="address" value="{{ f.get('address', '') }}" maxlength="240" placeholder="Quartier, rue, numéro, repère"></div>
           <div class="field"><label for="recipient_name">Destinataire</label><input id="recipient_name" name="recipient_name" value="{{ f.get('recipient_name', '') }}"></div>
           <div class="field"><label for="recipient_phone">Téléphone du destinataire</label><input id="recipient_phone" name="recipient_phone" value="{{ f.get('recipient_phone', '') }}" inputmode="tel"></div>
           <div class="field" style="grid-column:1/-1"><label for="instructions">Instructions au livreur</label><input id="instructions" name="instructions" value="{{ f.get('instructions', '') }}" maxlength="300"></div>

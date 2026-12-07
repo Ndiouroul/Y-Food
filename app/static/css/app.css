@@ -131,7 +131,7 @@ small, .small { font-size: .85em; }
 .field { display: grid; gap: .35rem; }
 .field > label, .label { font-weight: 650; font-size: .88rem; color: var(--ink-2); }
 .field .help { font-size: .8rem; color: var(--muted); }
-input[type=text], input[type=email], input[type=password], input[type=number], input[type=tel], input[type=date],
+input:not([type]), input[type=text], input[type=email], input[type=datetime-local], input[type=time], input[type=month], input[type=week], input[type=password], input[type=number], input[type=tel], input[type=date],
 input[type=search], input[type=url], select, textarea {
   width: 100%; font: inherit; color: var(--ink); background: #fff; border: 1px solid #cfd8e6; border-radius: var(--radius-sm);
   padding: .62rem .8rem; transition: border-color .15s, box-shadow .15s;
@@ -182,11 +182,24 @@ table.table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .icon-btn:hover { background: var(--blue-50); color: var(--blue-700); }
 .dot { position: absolute; top: 6px; right: 6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 99px; background: var(--red); color: #fff; font-size: .66rem; font-weight: 800; display: grid; place-items: center; }
 .menu-toggle { display: none; }
-@media (max-width: 900px) {
-  .nav-links, .nav-search { display: none; }
-  .menu-toggle { display: inline-grid; margin-left: auto; }
-  .topbar.open .nav-links { display: grid; position: absolute; top: 64px; left: 0; right: 0; background: #fff; padding: .8rem 1rem 1rem; border-bottom: 1px solid var(--line); margin: 0; box-shadow: var(--shadow); }
+.mobile-menu { display: none; }
+/* Mobile : la barre ne garde que le logo, le nom et le bouton de menu ; tout le reste est dans le menu unique. */
+@media (max-width: 960px) {
+  .nav-links, .nav-search, .top-actions { display: none !important; }
+  .menu-toggle { display: inline-grid; margin-left: auto; color: var(--blue-700); }
+  /* position absolue sous la barre (son flou d'arrière-plan borne les éléments « fixed ») ; hauteur = écran restant */
+  .topbar.open .mobile-menu { display: block; position: absolute; top: 100%; left: 0; right: 0; height: calc(100vh - 64px); height: calc(100dvh - 64px);
+    overflow-y: auto; overscroll-behavior: contain; background: #fff; padding: .9rem .9rem 2rem; border-top: 1px solid var(--line); box-shadow: var(--shadow); }
+  .mobile-menu .side-nav a, .menu-logout { padding: .75rem .8rem; font-size: .95rem; }
+  .mobile-menu .menu-search { position: relative; margin-bottom: .6rem; }
+  .mobile-menu .menu-search input { padding-left: 2.2rem; }
+  .mobile-menu .menu-search i { position: absolute; left: .8rem; top: 50%; transform: translateY(-50%); color: var(--muted); }
+  body.menu-open { overflow: hidden; }
 }
+.menu-logout { display: flex; gap: .7rem; align-items: center; width: 100%; border: 0; background: none; font: inherit; font-weight: 600;
+  font-size: .9rem; color: var(--ink-2); border-radius: 10px; padding: .55rem .75rem; cursor: pointer; text-align: left; }
+.menu-logout i { width: 1.1rem; text-align: center; color: #8b97ad; }
+.menu-logout:hover { background: var(--blue-50); color: var(--blue-700); }
 
 .footer { margin-top: 4rem; background: var(--blue-950); color: #c9d6f2; }
 .footer .container { padding: 2.8rem 0 1.5rem; display: grid; gap: 2rem; grid-template-columns: 2fr 1fr 1fr 1fr; }
@@ -257,12 +270,9 @@ table.table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .crumbs a { color: var(--muted); }
 @media (max-width: 960px) {
   .dash { grid-template-columns: 1fr; }
-  .sidebar { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); display: none; }
-  .dash.show-side .sidebar { display: block; }
+  .sidebar { display: none; }
   .main { padding: 1.2rem 1rem 3rem; }
 }
-.dash-toggle { display: none; }
-@media (max-width: 960px) { .dash-toggle { display: inline-flex; } }
 
 .tabs { display: flex; gap: .3rem; border-bottom: 1px solid var(--line); margin-bottom: 1.2rem; overflow-x: auto; }
 .tabs a { padding: .6rem .9rem; font-weight: 650; font-size: .9rem; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
@@ -772,3 +782,23 @@ details.inline[open] > summary { margin-bottom: .6rem; }
 .bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--blue-500), var(--mango)); }
 .spark { display: flex; align-items: flex-end; gap: 3px; height: 70px; }
 .spark i { flex: 1; background: linear-gradient(180deg, var(--mango), var(--blue-600)); border-radius: 4px 4px 0 0; min-height: 2px; }
+
+/* Formulaires AJAX (connexion, inscription…) : messages au-dessus du formulaire, sans rechargement. */
+.ajax-feedback:empty { display: none; }
+.ajax-feedback { display: grid; gap: .5rem; margin-bottom: 1rem; }
+.ajax-feedback > * { margin: 0; display: flex; gap: .6rem; align-items: flex-start; }
+.ajax-feedback .close { margin-left: auto; background: none; border: 0; color: inherit; cursor: pointer; opacity: .6; font-size: 1.1rem; line-height: 1; }
+.ajax-feedback .close:hover { opacity: 1; }
+form.is-sending { opacity: .8; }
+form.is-sending [aria-busy="true"] { cursor: progress; }
+
+/* Afficher / masquer le mot de passe (socle/static/password-toggle.js) */
+.pw-wrap{position:relative;display:block;width:100%}
+.pw-wrap>input{width:100%;padding-right:6.6rem!important;box-sizing:border-box}
+.pw-toggle{position:absolute;top:50%;right:.35rem;transform:translateY(-50%);display:inline-flex;align-items:center;gap:.3rem;
+  padding:.25rem .5rem;border:0;border-radius:6px;background:transparent;color:inherit;opacity:.75;font:inherit;font-size:.8rem;
+  line-height:1;cursor:pointer;width:auto;min-height:0;box-shadow:none}
+.pw-toggle:hover,.pw-toggle:focus-visible{opacity:1;background:rgba(127,127,127,.15)}
+.pw-toggle:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.pw-toggle svg{width:1.05rem;height:1.05rem;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@media (max-width:420px){.pw-toggle-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.pw-wrap>input{padding-right:2.6rem!important}}

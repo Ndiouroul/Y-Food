@@ -10,7 +10,7 @@
       <dl class="kv"><dt>Produits</dt><dd>{{ order.subtotal | fcfa }}</dd><dt>Frais de service</dt><dd>{{ order.service_fee | fcfa }}</dd><dt>Livraison Y-Transit</dt><dd>{{ order.delivery_fee | fcfa }}</dd><dt>Total</dt><dd>{{ order.total | fcfa }}</dd>
         <dt>Paiement</dt><dd>{{ {'online': 'Mobile en ligne', 'at_counter': 'Caisse', 'on_pickup': 'Au retrait', 'on_delivery': 'À la livraison'}[order.payment_mode] }} · {{ badge(order.payment_status) }}</dd>
         <dt>Version</dt><dd>{{ order.version }} (confirmée : {{ order.confirmed_version or '—' }})</dd></dl>
-      {% if order.mode == 'delivery' %}<p class="small"><strong>Livraison :</strong> {{ order.delivery_address.address }} ({{ order.delivery_address.commune_code }}) — {{ order.delivery_address.recipient_name }} {{ order.delivery_address.recipient_phone }}</p>{% endif %}
+      {% if order.mode == 'delivery' %}<p class="small"><strong>Livraison :</strong> {{ order.delivery_address.address }} ({{ commune_label(order.delivery_address.commune_code) }}) — {{ order.delivery_address.recipient_name }} {{ order.delivery_address.recipient_phone }}</p>{% endif %}
       {% if order.incident_reason %}<div class="notice danger">Incident : {{ order.incident_reason }}</div>{% endif %}
       {% if order.cancel_reason %}<div class="notice">Annulation : {{ order.cancel_reason }}</div>{% endif %}
       {% if order.reject_reason %}<div class="notice">Refus : {{ order.reject_reason }}</div>{% endif %}

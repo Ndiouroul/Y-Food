@@ -1,7 +1,6 @@
 """API technique /api/v1 (aucun cookie de session ; CSRF exempté, chaque route a sa propre authentification).
 
 - webhooks Y-Transit (signature HMAC horodatée) et opérateurs de paiement (HMAC du corps) ;
-- contributions GPU poussées par le Workshop Cloud / GPUServeur (jeton de service) ;
 - gestion locale hors connexion : instantané et synchronisation par appareil (jeton d'appareil révocable) ;
 - santé et métriques Prometheus (jeton de service).
 Enveloppe unique : {success, code, message, data, error, request_id}.
@@ -16,9 +15,9 @@ from flask import Blueprint, Response, current_app, g, jsonify, request
 from sqlalchemy import func, select
 
 from ..db import Session
-from ..models import ApiRequestLog, GpuAllocation, Order, OutboxEvent, TransitMission
-from ..services import gpu, local, payments, transit
-from ..utils import DomainError, Forbidden, NotFound
+from ..models import ApiRequestLog, Order, OutboxEvent, TransitMission
+from ..services import local, payments, transit
+from ..utils import DomainError, Forbidden
 from .helpers import RateLimiter, client_ip
 
 bp = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -111,22 +110,6 @@ def payment_webhook(provider):
         raise DomainError("Notification trop volumineuse.")
     pay = payments.provider_webhook(provider, raw, request.headers.get("X-Signature"))
     return envelope({"reference": pay.reference, "status": pay.status}, "received")
-
-
-# ------------------------------------------------------------------ Workshop Cloud : rémunération GPU
-@bp.route("/gpu/contributions", methods=["POST"])
-def gpu_contribution():
-    _service()
-    data = _body()
-    alloc = Session.get(GpuAllocation, str(data.get("allocation_id") or ""))
-    if not alloc or alloc.status == "revoked":
-        raise NotFound("Allocation inconnue ou révoquée.")
-    details = {"allocation_id": alloc.id, "gpu_seconds": str(data.get("gpu_seconds") or "")[:20],
-               "task": str(data.get("task") or "")[:40]}
-    entry, created = gpu.credit_contribution(str(data.get("reference") or ""), alloc.user_id, data.get("amount"),
-                                             details)
-    return envelope({"entry_id": entry.id, "duplicate": not created}, "credited" if created else "duplicate",
-                    status=201 if created else 200)
 
 
 # ------------------------------------------------------------------ gestion locale

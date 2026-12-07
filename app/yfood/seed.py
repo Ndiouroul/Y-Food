@@ -28,8 +28,10 @@ def _user(email, first, last, pwd):
 
 
 def _est(account, name, slug, codes, commune, lat, lng, rules=None, **kw):
+    from .socle import senegal
+    region, department, commune_name = senegal.commune(commune)
     est = Establishment(account_id=account.id, slug=slug, name=name, activity_codes=codes, commune_code=commune,
-                        address=f"{name}, {commune}", lat=lat, lng=lng, phone="+221338000000", status="published",
+                        region=region, department=department, address=f"{name}, {commune_name}", phone="+221338000000", status="published",
                         opening_hours=WEEK, ordering_hours=WEEK, published_at=utcnow(),
                         order_rules={**accounts.RULE_DEFAULTS, **(rules or {})}, pickup_contact_name="Accueil",
                         pickup_contact_phone="+221338000000", **{"dine_in": True, "pickup": True, **kw})
@@ -58,7 +60,7 @@ def seed_demo():
                           activity_codes=["restaurant"], qualification_status="qualified", qualified_at=utcnow())
     Session.add(acc)
     Session.flush()
-    resto = _est(acc, "Chez Awa", "chez-awa", ["restaurant"], "DKR-PLT", 14.6708, -17.4376,
+    resto = _est(acc, "Chez Awa", "chez-awa", ["restaurant"], "DAK-DAKARPLATEAU", None, None,
                  {"payment_modes": ["at_counter", "on_pickup"], "auto_decrement": True}, accent="#e8590c",
                  description="Cuisine sénégalaise familiale, plats du jour et jus locaux.",
                  specialties="Thiéboudienne, yassa, bissap")
@@ -94,7 +96,7 @@ def seed_demo():
                            activity_codes=["grossiste"], qualification_status="qualified", qualified_at=utcnow())
     Session.add(acc2)
     Session.flush()
-    depot = _est(acc2, "Fall Denrées", "fall-denrees", ["grossiste"], "DKR-MED", 14.684, -17.452,
+    depot = _est(acc2, "Fall Denrées", "fall-denrees", ["grossiste"], "DAK-MEDINA", None, None,
                  {"supply_enabled": True, "supply_terms": "Livraison sous 48 h, paiement à 15 jours.",
                   "supply_min_total": "10000"}, dine_in=False)
     _item(depot, None, "Riz brisé parfumé", "450", "epicerie", kind="grocery", sale_unit="weight", unit_label="kg",

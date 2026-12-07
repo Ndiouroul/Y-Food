@@ -1,8 +1,9 @@
 {% extends "layouts/dashboard.html" %}
+{% from "socle/drawer.html" import drawer, drawer_button %}
 {% from "partials/macros.html" import csrf, page_head, badge %}
 {% block title %}Équipe{% endblock %}
 {% block main %}
-{% call page_head('Équipe & postes de travail', 'Une personne peut tenir plusieurs postes ; chaque action est contrôlée par permission.') %}{% endcall %}
+{% call page_head('Équipe & postes de travail', 'Une personne peut tenir plusieurs postes ; chaque action est contrôlée par permission.') %}<div class="drawer-actions">{{ drawer_button('d-inviter', 'Inviter une personne', 'fa-user-plus', 'btn') }}{{ drawer_button('d-poste', 'Nouveau poste', 'fa-id-badge', 'btn btn-outline') }}</div>{% endcall %}
 <div class="grid g2" style="align-items:start">
   <div class="card"><div class="card-head"><h3>Membres</h3></div><div class="table-wrap"><table class="table"><tbody>
     {% for m in members %}<tr><td><strong>{{ m.user.display_name }}</strong><div class="small muted">{{ m.user.email }}</div></td><td>{{ badge(m.status) }}</td>
@@ -11,19 +12,25 @@
         <button class="btn btn-sm btn-outline">Mettre à jour</button></form>
         <form method="post" style="margin-top:.3rem">{{ csrf() }}<input type="hidden" name="action" value="status"><input type="hidden" name="member_id" value="{{ m.id }}"><input type="hidden" name="status" value="{{ 'disabled' if m.status == 'active' else 'active' }}"><button class="btn btn-sm btn-ghost">{{ 'Désactiver' if m.status == 'active' else 'Réactiver' }}</button></form></td></tr>
     {% else %}<tr><td class="muted">Aucun membre : invitez votre équipe.</td></tr>{% endfor %}</tbody></table></div>
-    <div class="card-body"><form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="invite"><h4>Inviter une personne</h4>
-      <input type="email" name="email" placeholder="email@exemple.com" required>
-      <div class="row">{% for w in workstations if w.active %}<label class="opt"><input type="checkbox" name="ws_ids" value="{{ w.id }}"> {{ w.name }}</label>{% endfor %}</div>
-      <button class="btn btn-sm">Envoyer l'invitation</button><p class="small muted">La personne choisit elle-même ses identifiants via le lien reçu.</p></form></div></div>
+    </div>
   <div class="stack">
     {% for w in workstations %}<details class="card card-body inline"><summary>{{ w.name }} {% if w.standard %}<span class="badge gray">standard</span>{% endif %}{% if not w.active %} <span class="badge gray">inactif</span>{% endif %}</summary>
       <form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="workstation"><input type="hidden" name="ws_id" value="{{ w.id }}"><input name="name" value="{{ w.name }}">
         <div class="grid g2">{% for k, v in permissions.items() %}<label class="opt"><input type="checkbox" name="permissions" value="{{ k }}" {{ 'checked' if k in w.permissions }}> {{ v }}</label>{% endfor %}</div>
         <select name="active"><option value="1">Actif</option><option value="0" {{ 'selected' if not w.active }}>Inactif</option></select><button class="btn btn-sm">Enregistrer</button></form></details>{% endfor %}
-    <details class="card card-body inline"><summary><i class="fa-solid fa-plus"></i> Poste personnalisé</summary>
-      <form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="workstation"><input name="name" placeholder="Nom du poste" required>
-        <div class="grid g2">{% for k, v in permissions.items() %}<label class="opt"><input type="checkbox" name="permissions" value="{{ k }}"> {{ v }}</label>{% endfor %}</div><button class="btn btn-sm">Créer</button></form></details>
+    
     <details class="card card-body inline"><summary>Historique des affectations</summary><ul class="small">{% for p in history %}<li>{{ p.assigned_at | dt if p.assigned_at else '' }} · {{ p.workstation.name if p.workstation else p.workstation_id }} · {{ p.member.user.display_name if p.member else '' }}{% if p.removed_at %} — retiré le {{ p.removed_at | dt }}{% endif %}</li>{% endfor %}</ul></details>
   </div>
 </div>
+{% call drawer('d-inviter', 'Inviter une personne', 'fa-user-plus', 'La personne choisit elle-même ses identifiants via le lien reçu.') %}
+  <form data-ajax class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="invite">
+      <div class="field"><label for="iv-email">Email</label><input id="iv-email" type="email" name="email" placeholder="email@exemple.com" required></div><p class="small muted">Postes :</p>
+      <div class="row">{% for w in workstations if w.active %}<label class="opt"><input type="checkbox" name="ws_ids" value="{{ w.id }}"> {{ w.name }}</label>{% endfor %}</div>
+      <button class="btn" type="submit">Envoyer l'invitation</button></form>
+{% endcall %}
+{% call drawer('d-poste', 'Nouveau poste de travail', 'fa-id-badge', 'Un poste regroupe des permissions ; une personne peut en tenir plusieurs.') %}
+  
+      <form data-ajax class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="workstation"><div class="field"><label for="ws-name">Nom du poste</label><input id="ws-name" name="name" placeholder="Caisse soir" required></div>
+        <div class="grid g2">{% for k, v in permissions.items() %}<label class="opt"><input type="checkbox" name="permissions" value="{{ k }}"> {{ v }}</label>{% endfor %}</div><button class="btn" type="submit">Créer</button></form>
+{% endcall %}
 {% endblock %}

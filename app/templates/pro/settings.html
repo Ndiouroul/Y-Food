@@ -1,5 +1,6 @@
 {% extends "layouts/dashboard.html" %}
 {% from "partials/macros.html" import csrf, page_head, badge %}
+{% from "socle/territory.html" import territory_fields %}
 {% block title %}Établissement{% endblock %}
 {% block main %}
 {% call page_head('Paramètres de l\'établissement', public_url) %}
@@ -11,8 +12,9 @@
     <div class="field"><label>Activités</label><div class="grid g2">{% for c in est.account.activity_codes %}<label class="opt"><input type="checkbox" name="activity_codes" value="{{ c }}" {{ 'checked' if c in est.activity_codes }}> {{ activities[c].name if c in activities else c }}</label>{% endfor %}</div></div>
     <div class="field"><label>Description</label><textarea name="description" rows="3">{{ est.description }}</textarea></div>
     <div class="field"><label>Spécialités</label><input name="specialties" value="{{ est.specialties }}"></div>
-    <div class="grid g2"><div class="field"><label>Adresse</label><input name="address" value="{{ est.address }}"></div><div class="field"><label>Code commune (référentiel Y-Transit)</label><input name="commune_code" value="{{ est.commune_code }}"></div>
-      <div class="field"><label>Latitude</label><input name="lat" value="{{ est.lat if est.lat is not none else '' }}"></div><div class="field"><label>Longitude</label><input name="lng" value="{{ est.lng if est.lng is not none else '' }}"></div>
+    {{ territory_fields(senegal_options, est.region, est.department, est.commune_code) }}
+    <div class="field"><label>Adresse complète *</label><input name="address" value="{{ est.address }}" required minlength="8" placeholder="Quartier, rue, numéro, repère"></div>
+    <div class="grid g2">
       <div class="field"><label>Téléphone</label><input name="phone" value="{{ est.phone }}"></div><div class="field"><label>WhatsApp</label><input name="whatsapp" value="{{ est.whatsapp }}"></div>
       <div class="field"><label>Email</label><input name="email" value="{{ est.email }}"></div><div class="field"><label>Couleur</label><input type="color" name="accent" value="{{ est.accent }}"></div>
       <div class="field"><label>Contact de remise (livreur)</label><input name="pickup_contact_name" value="{{ est.pickup_contact_name }}"></div><div class="field"><label>Téléphone de remise</label><input name="pickup_contact_phone" value="{{ est.pickup_contact_phone }}"></div></div>
@@ -34,8 +36,9 @@
 <form class="card card-body form" method="post" style="margin-top:1rem">{{ csrf() }}<input type="hidden" name="action" value="modes"><h3>Modes de réception, paiement et règles de commande</h3>
   <div class="grid g3"><label class="opt"><input type="checkbox" name="dine_in" value="1" {{ 'checked' if est.dine_in }}> Sur place</label><label class="opt"><input type="checkbox" name="pickup" value="1" {{ 'checked' if est.pickup }}> À emporter</label>
     <label class="opt"><input type="checkbox" name="delivery" value="1" {{ 'checked' if est.delivery }} {{ 'disabled' if not transit_ok }}> Livraison Y-Transit{% if not transit_ok %} <small class="muted">(non raccordée)</small>{% endif %}</label></div>
-  <div class="grid g3"><div class="field"><label>Rayon de livraison (km)</label><input name="delivery_radius_km" value="{{ est.delivery_radius_km }}"></div>
-    <div class="field" style="grid-column:span 2"><label>Communes desservies (codes, séparés par des virgules)</label><input name="delivery_communes" value="{{ est.delivery_communes | join(', ') }}"></div></div>
+  <div class="field"><label>Communes desservies (vide = toutes ; livraisons organisées par Y-Transit)</label>
+    <select name="delivery_communes" multiple size="8">{% for r, deps in senegal_options %}{% for d, items in deps %}<optgroup label="{{ d }} ({{ r }})">{% for n, code in items %}<option value="{{ code }}" {{ 'selected' if code in est.delivery_communes }}>{{ n }}</option>{% endfor %}</optgroup>{% endfor %}{% endfor %}</select>
+    <small class="muted">Ctrl/Cmd + clic pour en choisir plusieurs.</small></div>
   <div class="field"><label>Modes de paiement</label><div class="grid g2">{% for k, v in payment_modes.items() %}<label class="opt"><input type="checkbox" name="payment_modes" value="{{ k }}" {{ 'checked' if k in rules.payment_modes }}> {{ v }}</label>{% endfor %}</div></div>
   <div class="grid g4"><div class="field"><label>N° marchand Wave</label><input name="wave_number" value="{{ est.wave_number }}"></div><div class="field"><label>N° marchand Orange Money</label><input name="orange_money_number" value="{{ est.orange_money_number }}"></div>
     <div class="field"><label>Minimum de commande</label><input name="min_order" value="{{ rules.min_order }}"></div><div class="field"><label>Frais de service</label><input name="service_fee" value="{{ rules.service_fee }}"></div>

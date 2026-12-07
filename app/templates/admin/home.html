@@ -10,11 +10,10 @@
   {{ stat('Missions Y-Transit ouvertes', s.transit_open, 'fa-motorcycle') }}
 </div>
 <h2 style="margin-top:1.4rem">À traiter</h2>
-<div class="grid g4">
+<div class="grid g3">
   <a class="card card-body" href="{{ url_for('admin.qualification') }}"><strong style="font-size:1.6rem">{{ to_qualify }}</strong><div class="muted">comptes à qualifier</div></a>
   <a class="card card-body" href="{{ url_for('admin.validations') }}"><strong style="font-size:1.6rem">{{ to_review }}</strong><div class="muted">fiches à revoir</div></a>
   <a class="card card-body" href="{{ url_for('admin.payments_page') }}"><strong style="font-size:1.6rem">{{ pending_payments }}</strong><div class="muted">paiements à vérifier</div></a>
-  <a class="card card-body" href="{{ url_for('admin.payments_page') }}"><strong style="font-size:1.6rem">{{ withdrawals }}</strong><div class="muted">retraits GPU demandés</div></a>
 </div>
 {% if s.incidents %}<div class="notice danger" style="margin-top:1rem">{{ s.incidents }} commande(s) en incident.</div>{% endif %}
 {% endblock %}

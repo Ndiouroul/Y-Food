@@ -10,9 +10,8 @@ import pytest
 from sqlalchemy import select
 
 from yfood.db import Session
-from yfood.models import (DailyMenuEntry, Ingredient, Item, Order, Payment, StockMovement, TransitMission,
-                          WalletEntry)
-from yfood.services import accounting_client, gpu, inventory, local, orders, payments, supply, transit
+from yfood.models import (DailyMenuEntry, Ingredient, Item, Order, Payment, StockMovement, TransitMission)
+from yfood.services import accounting_client, inventory, local, orders, payments, supply, transit
 from yfood.utils import Conflict, DomainError
 
 from .conftest import login
@@ -243,7 +242,7 @@ def test_delivery_with_ytransit(client, world, monkeypatch):
     est.delivery = True
     est.order_rules = {**est.order_rules, "payment_modes": ["on_delivery", "on_pickup"]}
     Session.commit()
-    dest = {"address": "Rue 10, Médina", "commune_code": "DKR-MED", "lat": "14.684", "lng": "-17.452",
+    dest = {"address": "Rue 10, Médina", "region": "Dakar", "department": "Dakar", "commune_code": "DAK-MEDINA",
             "recipient_name": "Fatou", "recipient_phone": "+221770002233"}
     order = place(client, est, [{"item_id": item(est, "Yassa poulet").id, "quantity": "1"}], mode="delivery",
                   payment_mode="on_delivery", quoted_fee="1500", idem="ck_dlv_000000000001", **dest)
@@ -289,7 +288,7 @@ def test_transit_unreachable_retries_without_duplicate(client, world, monkeypatc
     monkeypatch.setattr(transit, "_call", fake)
     order = place(client, est, [{"item_id": item(est, "Yassa poulet").id, "quantity": "1"}], mode="delivery",
                   payment_mode="on_delivery", idem="ck_dlv_000000000002", address="Rue 2, Plateau",
-                  commune_code="DKR-PLT", recipient_name="Ali", recipient_phone="+221770004455")
+                  region="Dakar", department="Dakar", commune_code="DAK-DAKARPLATEAU", recipient_name="Ali", recipient_phone="+221770004455")
 
     def down(*a, **k):
         raise transit.TransitUnavailable("réseau")
@@ -329,29 +328,6 @@ def test_local_sync_is_idempotent(client, world):
     local.revoke_device(owner, est, dev.id)
     Session.commit()
     assert client.get("/api/v1/local/snapshot", headers=h).status_code == 403
-
-
-def test_gpu_contribution_and_wallet_payment(client, world):
-    est = world["resto"]
-    customer = world["compta"]
-    alloc = gpu.register(customer, {"device_name": "PC", "vram_gb": "8", "hours_per_day": "6"})
-    Session.commit()
-    body = {"reference": "wc-1", "allocation_id": alloc.id, "amount": "5000", "gpu_seconds": "3600"}
-    assert client.post("/api/v1/gpu/contributions", json=body).status_code == 403
-    h = {"Authorization": "Bearer " + "s" * 40}
-    assert client.post("/api/v1/gpu/contributions", json=body, headers=h).status_code == 201
-    assert client.post("/api/v1/gpu/contributions", json=body, headers=h).get_json()["data"]["duplicate"]
-    assert gpu.balance(customer.id) == Decimal("5000")
-    login(client, "compta@test.local")
-    order = place(client, est, [{"item_id": item(est, "Yassa poulet").id, "quantity": "1"}], mode="pickup",
-                  payment_mode="on_pickup", idem="ck_gpu_000000000001")
-    r = client.post(f"/commande/{order.number}/payer", data={"method": "gpu_wallet"})
-    assert r.status_code == 302
-    Session.expire_all()
-    assert Session.get(Order, order.id).payment_status == "paid" and gpu.balance(customer.id) == Decimal("3000")
-    assert Session.query(WalletEntry).count() == 2
-    with pytest.raises(DomainError):
-        gpu.request_withdrawal(customer, "999999", "wave", "+221770001111")
 
 
 def test_inventory_and_purchases(world):
@@ -446,3 +422,57 @@ def test_accounting_access_isolation(client, world):
     assert r.status_code == 404
     with pytest.raises(DomainError):
         accounting_client.establishment_filters(world["wholesaler"], world["resto"])
+
+
+def test_structured_purchase_invoice_and_fifo_cost(world, app):
+    """Facture vide → fournisseur, ingrédient (sacs de 25 kg), pièce → réception : un lot par ligne à son coût ;
+    racheté plus cher, l'ingrédient garde deux lots et le plus ancien est consommé d'abord."""
+    import io
+    from werkzeug.datastructures import FileStorage
+    from yfood.models import StockLot
+    est, owner = world["resto"], world["owner"]
+    onion = inventory.save_ingredient(owner, est, {"name": "Oignon", "unit": "kg", "alert_threshold": "1"})
+    start = onion.stock
+
+    def buy(price_bag):
+        p = inventory.new_invoice(owner, est)
+        assert p.supplier_id is None and not p.lines
+        assert inventory.new_invoice(owner, est).id == p.id  # brouillon vide repris
+        with pytest.raises(DomainError):
+            inventory.receive_purchase(owner, est, p.id)  # pas encore de fournisseur
+        inventory.invoice_supplier(owner, est, p.id, {"name": "Grossiste Tilène", "phone": ""})
+        inventory.invoice_add_line(owner, est, p.id, {"ingredient_id": onion.id, "purchase_unit": "Sac",
+                                                      "pack_count": "4", "qty_per_unit": "25", "unit": "kg",
+                                                      "price_per_unit": price_bag})
+        inventory.attach_invoice(owner, est, p.id, FileStorage(io.BytesIO(b"%PDF-1.4 x"), filename="f.pdf",
+                                                               content_type="application/pdf"))
+        inventory.receive_purchase(owner, est, p.id, paid=True, method="cash")
+        return p
+
+    p1 = buy("15000")
+    assert p1.status == "received" and p1.invoice_key and Decimal(p1.lines[0]["quantity"]) == 100
+    buy("20000")
+    assert onion.stock == start + 200
+    lots = Session.scalars(select(StockLot).where(StockLot.ingredient_id == onion.id, StockLot.unit_cost.isnot(None))
+                           .order_by(StockLot.created_at)).all()
+    assert [l.unit_cost for l in lots] == [Decimal("600"), Decimal("800")]
+    inventory.movement(owner, est, onion.id, "loss", str(start + 110), "Contrôle FIFO")
+    Session.flush()
+    assert [l.quantity_remaining for l in lots] == [0, 90]  # le lot ancien est épuisé avant le récent
+
+
+def test_location_from_national_referential(world):
+    """Région → département → commune obligatoires (référentiel partagé avec Y-Transit), sans coordonnées GPS."""
+    import pytest
+    from yfood.services import accounts
+    from yfood.utils import DomainError
+    est = world["resto"]
+    with pytest.raises(DomainError):
+        accounts.set_location(est, {"region": "Thiès", "department": "Pikine", "commune_code": "PIK-MBAO",
+                                    "address": "Cité Mbao, villa 12"})
+    with pytest.raises(DomainError):
+        accounts.set_location(est, {"region": "Dakar", "department": "Pikine", "commune_code": "PIK-MBAO",
+                                    "address": "Mbao"})
+    accounts.set_location(est, {"region": "Dakar", "department": "Pikine", "commune_code": "PIK-MBAO",
+                                "address": "Cité Mbao, villa 12"})
+    assert (est.region, est.department, est.commune_code) == ("Dakar", "Pikine", "PIK-MBAO")

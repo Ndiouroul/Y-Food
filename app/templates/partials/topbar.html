@@ -9,9 +9,9 @@
       {% if current_user %}<a href="{{ url_for('public.my_orders') }}">Mes commandes</a>{% endif %}
       {% if current_user and my_establishments %}<a href="{{ url_for('pro.home') }}">Espace pro</a>{% endif %}
       {% if current_user and is_staff %}<a href="{{ url_for('admin.home') }}">Administration</a>{% endif %}
-      {% if not current_user %}<a href="{{ url_for('auth.signup', pro=1) }}">Vendre sur Y-Food</a>{% endif %}
+      {% if not current_user %}<a href="{{ url_for('auth.signup', pro=1) }}">Vendre sur Y-Food</a>{% elif not my_establishments %}<a href="{{ url_for('pro.home') }}#d-structure">Vendre sur Y-Food</a>{% endif %}
     </nav>
-    <div class="row" style="gap:.3rem;margin-left:auto">
+    <div class="row top-actions" style="gap:.3rem;margin-left:auto">
       {% if current_user %}
         <a class="icon-btn" href="{{ url_for('auth.notifications') }}" title="Notifications">
           <i class="fa-regular fa-bell"></i>{% if unread_notifications %}<span class="dot">{{ unread_notifications if unread_notifications < 100 else '99+' }}</span>{% endif %}
@@ -22,7 +22,31 @@
         <a class="btn btn-sm btn-outline" href="{{ url_for('auth.signup') }}">Créer un compte</a>
         <a class="btn btn-sm" href="{{ url_for('auth.login') }}">Connexion</a>
       {% endif %}
-      <button class="icon-btn menu-toggle" id="nav-toggle" type="button" aria-label="Menu"><i class="fa-solid fa-bars"></i></button>
     </div>
+    <button class="icon-btn menu-toggle" id="nav-toggle" type="button" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="mobile-menu"><i class="fa-solid fa-bars"></i>{% if current_user and unread_notifications %}<span class="dot">{{ unread_notifications if unread_notifications < 100 else '99+' }}</span>{% endif %}</button>
+  </div>
+  {# Menu unique sur mobile : toutes les options derrière le bouton de droite. #}
+  <div class="mobile-menu" id="mobile-menu" hidden>
+    {% if space_menu %}{% include "partials/space_nav.html" %}{% endif %}
+    <nav class="side-nav">
+      <div class="side-title">Y-Food</div>
+      <a href="{{ url_for('public.home') }}"><i class="fa-solid fa-house"></i>Accueil</a>
+      {% if current_user and is_staff %}<a href="{{ url_for('admin.home') }}"><i class="fa-solid fa-shield-halved"></i>Administration</a>{% endif %}
+      {% if current_user and my_establishments %}<a href="{{ url_for('pro.home') }}"><i class="fa-solid fa-store"></i>Espace pro</a>{% endif %}
+      <a href="{{ url_for('public.home') }}#explorer"><i class="fa-solid fa-compass"></i>Explorer</a>
+      {% if current_user %}<a href="{{ url_for('public.my_orders') }}"><i class="fa-solid fa-receipt"></i>Mes commandes</a>{% endif %}
+      {% if not current_user %}<a href="{{ url_for('auth.signup', pro=1) }}"><i class="fa-solid fa-shop"></i>Vendre sur Y-Food</a>{% elif not my_establishments %}<a href="{{ url_for('pro.home') }}#d-structure"><i class="fa-solid fa-shop"></i>Créer une structure</a>{% endif %}
+    </nav>
+    <nav class="side-nav">
+      <div class="side-title">Compte</div>
+      {% if current_user %}
+      {% if not space_menu %}<a href="{{ url_for('auth.notifications') }}"><i class="fa-regular fa-bell"></i>Notifications{% if unread_notifications %} <span class="badge red" style="margin-left:auto">{{ unread_notifications }}</span>{% endif %}</a>
+      <a href="{{ url_for('auth.security') }}"><i class="fa-regular fa-user"></i>{{ current_user.display_name }}</a>{% endif %}
+      <form method="post" action="{{ url_for('auth.logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="menu-logout" type="submit"><i class="fa-solid fa-right-from-bracket"></i>Déconnexion</button></form>
+      {% else %}
+      <a href="{{ url_for('auth.login') }}"><i class="fa-solid fa-right-to-bracket"></i>Connexion</a>
+      <a href="{{ url_for('auth.signup') }}"><i class="fa-solid fa-user-plus"></i>Créer un compte</a>
+      {% endif %}
+    </nav>
   </div>
 </header>

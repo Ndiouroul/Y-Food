@@ -36,7 +36,6 @@ DEFAULTS = {
         "max_attempts": 8,
         "reconcile_after_min": 20,
     },
-    "gpu": {"min_withdrawal": 1000},
 }
 
 

@@ -53,6 +53,15 @@ def register(app):
         parts = [p for p in (name or "?").replace("-", " ").split() if p]
         return "".join(p[0] for p in parts[:2]).upper() or "?"
 
+    from ..socle import senegal
+    _options = senegal.as_options()
+
+    def _senegal_options():
+        return _options
+
+    def _commune_label(code):
+        return senegal.label(code)
+
     @app.context_processor
     def inject():
         from ..models import Notification
@@ -66,4 +75,5 @@ def register(app):
         roles = access.role_names(user) if user else set()
         return {"current_user": user, "unread_notifications": unread, "now": utcnow(), "user_roles": roles,
                 "is_staff": bool(roles), "my_establishments": (access.my_establishments(user) if user else []),
-                "ROLES": access.ROLES, "has_any": lambda *names: bool(roles & set(names))}
+                "ROLES": access.ROLES, "has_any": lambda *names: bool(roles & set(names)),
+                "senegal_options": _senegal_options(), "commune_label": _commune_label}

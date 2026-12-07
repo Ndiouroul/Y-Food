@@ -36,7 +36,7 @@ def app(tmp_path):
         ACCOUNTING_DATABASE_URL=PG_ACC_URL or f"sqlite:///{tmp_path}/acc.sqlite3", ACCOUNTING_URL="",
         STORAGE_PATH=str(tmp_path / "storage"), PUBLIC_BASE_URL="http://test.local",
         OWNER_EMAIL="direction@test.local", OWNER_PSEUDO="direction", OWNER_PASSWORD=PWD, OWNER_NAME="Awa",
-        SERVICE_TOKEN="s" * 40, WAVE_WEBHOOK_SECRET="w" * 40, REDIS_URL="", WORKSHOP_URL="",
+        SERVICE_TOKEN="s" * 40, WAVE_WEBHOOK_SECRET="w" * 40, REDIS_URL="",
         YTRANSIT_URL="http://ytransit.test", YTRANSIT_API_KEY="cid.secret", YTRANSIT_WEBHOOK_SECRET="y" * 40,
         KAFKA_BROKERS="",
     )
@@ -68,6 +68,11 @@ def make_staff(email, role):
 
 def login(client, identifier):
     pwd = DEMO_PWD if identifier.endswith("@demo.yfood.local") else PWD
+    if "@" in identifier:  # la connexion se fait par pseudo uniquement : on retrouve celui du compte
+        from sqlalchemy import func, select
+        from yfood.db import Session
+        from yfood.models import User
+        identifier = Session.scalar(select(User.pseudo).where(func.lower(User.email) == identifier.lower())) or identifier
     r = client.post("/connexion", data={"identifier": identifier, "password": pwd})
     assert r.status_code == 302 and "/connexion" not in r.headers["Location"], r.data[:300]
     return r

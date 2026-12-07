@@ -116,23 +116,31 @@ def _record(est, ing, kind, quantity, actor_id, reason="", unit_cost=None, refer
         ing.avg_cost = ((ing.avg_cost * base + unit_cost * quantity) / total).quantize(Decimal("0.0001")) \
             if total > 0 else unit_cost
     ing.stock = qty(ing.stock + quantity)
-    if ing.track_lots:
-        if quantity > 0:
-            if lot is None:
-                lot = StockLot(ingredient_id=ing.id, code=f"E-{utcnow():%y%m%d%H%M}", quantity_remaining=quantity)
-                Session.add(lot)
-            else:
-                lot.quantity_remaining += quantity
-            Session.flush()
-        elif quantity < 0:
-            need = -quantity
-            pool = [lot] if lot is not None else lots(ing)
-            for l in pool:
-                take = min(need, l.quantity_remaining)
-                l.quantity_remaining -= take
-                need -= take
-                if need <= 0:
-                    break
+    if quantity > 0 and (ing.track_lots or lot is not None):
+        # Entrée : dans le lot donné (achat : un lot par ligne, à son coût) ou un nouveau lot (péremption suivie).
+        if lot is None:
+            lot = StockLot(ingredient_id=ing.id, code=f"E-{utcnow():%y%m%d%H%M}", quantity_remaining=quantity,
+                           unit_cost=unit_cost)
+            Session.add(lot)
+        else:
+            lot.quantity_remaining += quantity
+        Session.flush()
+    elif quantity < 0:
+        # Sortie : le lot le plus ancien d'abord (péremption la plus proche en premier) ; coût réel des lots.
+        need = -quantity
+        pool = [lot] if lot is not None else lots(ing)
+        value, lotted = Decimal("0"), Decimal("0")
+        for l in pool:
+            take = min(need, l.quantity_remaining)
+            l.quantity_remaining -= take
+            need -= take
+            lotted += take
+            value += take * Decimal(l.unit_cost if l.unit_cost is not None else ing.avg_cost)
+            if need <= 0:
+                break
+        if unit_cost is None and lotted > 0:
+            value += (-quantity - lotted) * Decimal(ing.avg_cost)
+            unit_cost = (value / -quantity).quantize(Decimal("0.0001"))
     mv = StockMovement(establishment_id=est.id, ingredient_id=ing.id, kind=kind, quantity=quantity,
                        unit_cost=unit_cost if unit_cost is not None else ing.avg_cost,
                        lot_id=lot.id if lot is not None else None, reference=reference, reason=(reason or "")[:255],
@@ -357,11 +365,100 @@ def create_purchase(user, est, form):
     return p
 
 
+PURCHASE_UNITS = ("Sac", "Carton", "Caisse", "Bidon", "Vrac", "Paquet", "Botte", "Panier", "Pièce")
+
+
+def new_invoice(user, est):
+    """« Nouvelle facture » : une facture vide et structurée ; un brouillon vide déjà ouvert est repris."""
+    access.require_perm(user, est, "purchases.manage")
+    prev = Session.scalar(select(Purchase).where(Purchase.establishment_id == est.id, Purchase.status == "draft",
+                                                 Purchase.created_by_id == user.id, Purchase.supplier_id.is_(None))
+                          .order_by(Purchase.created_at.desc()))
+    if prev and not prev.lines and not prev.invoice_key:
+        return prev
+    p = Purchase(number=next_number("ACH"), establishment_id=est.id, supplier_id=None, lines=[], total=0,
+                 created_by_id=user.id)
+    Session.add(p)
+    Session.flush()
+    return p
+
+
+def _draft(user, est, purchase_id):
+    access.require_perm(user, est, "purchases.manage")
+    p = _purchase(est, purchase_id)
+    if p.status != "draft":
+        raise Conflict("Facture réceptionnée ou annulée : elle ne se modifie plus.")
+    return p
+
+
+def invoice_supplier(user, est, purchase_id, form):
+    p = _draft(user, est, purchase_id)
+    if (form.get("name") or "").strip():
+        sup = save_supplier(user, est, form)
+    else:
+        sup = Session.get(Supplier, form.get("supplier_id") or "")
+        if not sup or sup.establishment_id != est.id or not sup.active:
+            raise NotFound("Fournisseur introuvable.")
+    p.supplier_id = sup.id
+    return sup
+
+
+def invoice_details(user, est, purchase_id, form):
+    p = _draft(user, est, purchase_id)
+    p.supplier_reference = (form.get("supplier_reference") or "").strip()[:60]
+    p.note = (form.get("note") or "").strip()[:255]
+
+
+def invoice_add_line(user, est, purchase_id, form):
+    """Unité d'achat × quantité par unité (dans une unité de l'ingrédient) = quantité entrée en stock."""
+    p = _draft(user, est, purchase_id)
+    ing = get_ingredient(est, form.get("ingredient_id"))
+    packs = qty(form.get("pack_count"), "Nombre acheté")
+    per = qty(form.get("qty_per_unit") or 1, "Quantité par unité d'achat")
+    unit = form.get("unit") or ing.unit
+    convert(1, unit, ing.unit)  # unité compatible avec l'ingrédient
+    price = money(form.get("price_per_unit"))
+    if packs <= 0 or per <= 0 or price <= 0:
+        raise DomainError("Quantités et prix positifs attendus.")
+    total = money(packs * price)
+    q = packs * per
+    expiry = (form.get("expiry") or "").strip()[:10]
+    if expiry:
+        from datetime import date
+        try:
+            date.fromisoformat(expiry)
+        except ValueError:
+            raise DomainError("Date de péremption invalide.")
+    line = {"ingredient_id": ing.id, "name": ing.name, "quantity": str(q), "unit": unit,
+            "unit_cost": str((total / q).quantize(Decimal("0.0001"))), "total": str(total),
+            "purchase_unit": (form.get("purchase_unit") or "").strip()[:30] or "Unité", "pack_count": str(packs),
+            "qty_per_unit": str(per), "price_per_unit": str(price), "lot": (form.get("lot") or "").strip()[:40],
+            "expiry": expiry}
+    p.lines = list(p.lines or []) + [line]
+    p.total = money(sum((Decimal(l["total"]) for l in p.lines), Decimal("0")))
+    return line
+
+
+def invoice_remove_line(user, est, purchase_id, index):
+    p = _draft(user, est, purchase_id)
+    lines = list(p.lines or [])
+    index = int(index)
+    if not 0 <= index < len(lines):
+        raise NotFound("Ligne introuvable.")
+    lines.pop(index)
+    p.lines = lines
+    p.total = money(sum((Decimal(l["total"]) for l in lines), Decimal("0")))
+
+
 def receive_purchase(user, est, purchase_id, paid=False, method=""):
     access.require_perm(user, est, "purchases.manage")
     p = _purchase(est, purchase_id)
     if p.status != "draft":
         raise Conflict("Achat déjà réceptionné ou annulé.")
+    if not p.supplier_id:
+        raise DomainError("Ajoutez le fournisseur de la facture.")
+    if not p.lines:
+        raise DomainError("Ajoutez au moins un ingrédient.")
     if paid and method not in PAY_METHODS:
         raise DomainError("Moyen de paiement invalide.")
     from datetime import date
@@ -369,18 +466,18 @@ def receive_purchase(user, est, purchase_id, paid=False, method=""):
         ing = get_ingredient(est, l["ingredient_id"], lock=True)
         q = convert(Decimal(l["quantity"]), l["unit"], ing.unit)
         unit_cost = (Decimal(l["total"]) / q).quantize(Decimal("0.0001")) if q else Decimal("0")
-        lot = None
-        if ing.track_lots:
-            expiry = None
-            if l.get("expiry"):
-                try:
-                    expiry = date.fromisoformat(l["expiry"])
-                except ValueError:
-                    raise DomainError(f"Date de péremption invalide pour {ing.name}.")
-            lot = StockLot(ingredient_id=ing.id, code=l.get("lot") or p.number, expiry_date=expiry,
-                           quantity_remaining=Decimal("0"))
-            Session.add(lot)
-            Session.flush()
+        # Un lot par ligne, à son coût : un même ingrédient racheté à un autre prix reste distinct et le plus ancien
+        # est consommé d'abord.
+        expiry = None
+        if l.get("expiry"):
+            try:
+                expiry = date.fromisoformat(l["expiry"])
+            except ValueError:
+                raise DomainError(f"Date de péremption invalide pour {ing.name}.")
+        lot = StockLot(ingredient_id=ing.id, code=l.get("lot") or f"{p.number}-{i + 1}", expiry_date=expiry,
+                       quantity_remaining=Decimal("0"), unit_cost=unit_cost)
+        Session.add(lot)
+        Session.flush()
         _record(est, ing, "purchase", q, user.id, f"Achat {p.number}", unit_cost, f"pur:{p.id}:{i}", lot)
     p.status, p.received_at, p.paid = "received", utcnow(), bool(paid)
     p.method = method if paid else ""

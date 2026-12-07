@@ -215,6 +215,7 @@ def create_establishment(user, account, form):
         raise DomainError("Choisissez au moins une activité déclarée sur le compte.")
     est = Establishment(account_id=account.id, name=name, slug=_unique_slug(name), activity_codes=codes,
                         order_rules=dict(RULE_DEFAULTS))
+    set_location(est, form)
     Session.add(est)
     Session.flush()
     from .staff import ensure_standard_posts
@@ -222,6 +223,20 @@ def create_establishment(user, account, form):
     audit(user, "establishment.created", "establishment", est.id, after={"name": name})
     emit("establishment.created", est.id, establishment_id=est.id, account_id=account.id)
     return est
+
+
+def set_location(est, form):
+    """Localisation obligatoire : région → département → commune (référentiel national partagé avec Y-Transit,
+    qui organise toutes les livraisons) et adresse complète. Plus de saisie de coordonnées GPS."""
+    from ..socle import senegal
+    found = senegal.resolve(form.get("region"), form.get("department"), form.get("commune_code"))
+    if not found:
+        raise DomainError("Choisissez la région, le département et la commune de l'établissement.")
+    address = (form.get("address") or "").strip()
+    if len(address) < 8:
+        raise DomainError("Indiquez l'adresse complète (rue ou quartier, numéro, repère).")
+    est.region, est.department, _, est.commune_code = found
+    est.address = address[:255]
 
 
 def _float(value, field, lo, hi):
@@ -249,10 +264,7 @@ def update_establishment(user, est, form, files=None):
         est.activity_codes = codes
     est.description = (form.get("description") or "").strip()[:4000]
     est.specialties = (form.get("specialties") or "").strip()[:255]
-    est.address = (form.get("address") or "").strip()[:255]
-    est.commune_code = (form.get("commune_code") or "").strip().upper()[:20]
-    est.lat = _float(form.get("lat"), "Latitude", -90, 90)
-    est.lng = _float(form.get("lng"), "Longitude", -180, 180)
+    set_location(est, form)
     est.phone = clean_phone(form.get("phone"))
     est.whatsapp = clean_phone(form.get("whatsapp"))
     est.email = clean_email(form.get("email")) if form.get("email") else ""
@@ -298,11 +310,11 @@ def update_modes(user, est, form):
         from . import transit
         if not transit.configured():
             raise DomainError("La livraison n'est pas encore raccordée à Y-Transit sur cette plateforme.")
-        if est.lat is None or est.lng is None or not est.address or not est.pickup_contact_phone:
-            raise DomainError("Pour la livraison : adresse, coordonnées GPS et contact de remise obligatoires.")
-    est.delivery_radius_km = _float(form.get("delivery_radius_km"), "Rayon de livraison", 0.5, 60) or 5
-    est.delivery_communes = [c.strip().upper()[:20] for c in (form.get("delivery_communes") or "").split(",")
-                             if c.strip()][:50]
+        if not est.commune_code or not est.address or not est.pickup_contact_phone:
+            raise DomainError("Pour la livraison : commune, adresse complète et téléphone de remise obligatoires.")
+    from ..socle import senegal
+    est.delivery_communes = [c for c in dict.fromkeys(c.strip().upper() for c in form.getlist("delivery_communes"))
+                             if senegal.commune(c)][:200]
     from ..utils import money
     modes = [m for m in form.getlist("payment_modes") if m in PAYMENT_MODES]
     if not modes:

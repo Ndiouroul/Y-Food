@@ -1,0 +1,93 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge %}
+{% from "socle/drawer.html" import drawer, drawer_button %}
+{% block title %}Facture {{ p.number }}{% endblock %}
+{% block main %}
+{% set draft = p.status == 'draft' %}
+{% call page_head("Facture d'achat " ~ p.number, "Les ingrédients s'ajoutent un par un ; à la réception, le stock est chargé (un lot par ligne, à son coût) et la comptabilité mise à jour.") %}{{ badge(p.status) }}{% endcall %}
+<p class="small"><a href="{{ url_for('pro.purchases', est_id=est.id) }}"><i class="fa-solid fa-arrow-left"></i> Achats</a></p>
+{% if draft %}<div class="invoice-actions">
+  {{ drawer_button('d-fournisseur', 'Changer de fournisseur' if p.supplier else 'Ajouter fournisseur', 'fa-truck', 'btn btn-outline' if p.supplier else 'btn') }}
+  {{ drawer_button('d-ligne', 'Ajouter produit', 'fa-cart-plus', 'btn' if p.supplier else 'btn btn-outline') }}
+  {{ drawer_button('d-piece', 'Joindre la facture', 'fa-paperclip', 'btn btn-outline') }}
+  {{ drawer_button('d-infos', 'Informations', 'fa-circle-info', 'btn btn-outline') }}
+</div>{% endif %}
+<article class="card invoice-sheet">
+  <header class="invoice-head">
+    <div><div class="muted small">Fournisseur</div>{% if p.supplier %}<strong>{{ p.supplier.name }}</strong><div class="small muted">{{ p.supplier.phone }}</div>{% else %}<span class="invoice-empty">Aucun fournisseur — « Ajouter fournisseur »</span>{% endif %}</div>
+    <div class="right"><div class="muted small">Facture</div><strong>{{ p.number }}</strong><div class="small muted">du {{ p.created_at | dt }}{% if p.supplier_reference %} · réf. {{ p.supplier_reference }}{% endif %}</div></div>
+  </header>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Ingrédient</th><th>Achat</th><th class="right">Prix d'achat</th><th class="right">Quantité en stock</th><th class="right">Coût unitaire</th><th class="right">Montant</th>{% if draft %}<th></th>{% endif %}</tr></thead>
+    <tbody>{% for l in p.lines %}{% set u = units.get(l.unit, l.unit) %}
+      <tr><td>{{ l.name }}{% if l.lot %}<div class="small muted">Lot {{ l.lot }}</div>{% endif %}{% if l.expiry %}<div class="small muted">Péremption {{ l.expiry }}</div>{% endif %}</td>
+        <td>{% if l.pack_count %}{{ l.pack_count | float | round(3) }} × {{ l.purchase_unit }}<div class="small muted">{{ l.qty_per_unit | float | round(3) }} {{ u }} par {{ l.purchase_unit | lower }}</div>{% else %}—{% endif %}</td>
+        <td class="right">{{ (l.price_per_unit or l.unit_cost) | fcfa }}{% if l.purchase_unit %}<div class="small muted">/ {{ l.purchase_unit | lower }}</div>{% endif %}</td>
+        <td class="right"><strong>{{ l.quantity | float | round(3) }} {{ u }}</strong></td>
+        <td class="right">{{ l.unit_cost | fcfa }}<div class="small muted">/ {{ u }}</div></td>
+        <td class="right">{{ l.total | fcfa }}</td>
+        {% if draft %}<td><form method="post" data-ajax>{{ csrf() }}<input type="hidden" name="action" value="remove_line"><input type="hidden" name="index" value="{{ loop.index0 }}"><button class="btn btn-sm btn-ghost" type="submit" aria-label="Retirer {{ l.name }}"><i class="fa-solid fa-trash"></i></button></form></td>{% endif %}</tr>
+    {% else %}<tr><td colspan="{{ 7 if draft else 6 }}" class="invoice-empty center">Aucun ingrédient sur la facture{% if draft %} — « Ajouter produit »{% endif %}.</td></tr>{% endfor %}</tbody>
+    <tfoot><tr><th colspan="5" class="right">Total</th><th class="right">{{ p.total | fcfa }}</th>{% if draft %}<td></td>{% endif %}</tr></tfoot>
+  </table></div>
+  <footer class="invoice-foot">
+    <div class="small"><strong>Pièce jointe :</strong> {% if p.invoice_key %}<a href="{{ p.invoice_key | media }}" target="_blank" rel="noopener">facture</a>{% else %}<span class="muted">aucune{% if draft %} — « Joindre la facture »{% endif %}</span>{% endif %}
+      {% if p.note %}<div class="muted" style="margin-top:.4rem">{{ p.note }}</div>{% endif %}</div>
+    {% if draft %}<div class="row" style="gap:.5rem">
+      <form method="post" data-ajax data-confirm="Annuler cette facture ?">{{ csrf() }}<input type="hidden" name="action" value="cancel"><button class="btn btn-outline" type="submit">Annuler</button></form>
+      {% if p.supplier and p.lines %}{{ drawer_button('d-enregistrer', 'Enregistrer la facture', 'fa-floppy-disk', 'btn') }}{% endif %}
+    </div>{% elif p.status == 'received' and not p.paid %}
+      <form class="row" method="post" data-ajax style="gap:.4rem">{{ csrf() }}<input type="hidden" name="action" value="pay"><select name="method" aria-label="Moyen">{% for m in pay_methods %}<option value="{{ m }}">{{ methods.get(m, m) }}</option>{% endfor %}</select><button class="btn btn-sm" type="submit">Régler le fournisseur</button></form>
+    {% endif %}
+  </footer>
+  {% if draft and (not p.supplier or not p.lines) %}<p class="small muted" style="padding:0 1.2rem 1rem">Pour enregistrer : un fournisseur et au moins un ingrédient.</p>{% endif %}
+</article>
+
+{% if draft %}
+{% call drawer('d-fournisseur', 'Fournisseur de la facture', 'fa-truck', 'Choisissez un fournisseur connu, ou créez-le ici.') %}
+  {% set active = suppliers | selectattr('active') | list %}
+  {% if active %}<form class="form" method="post" data-ajax>{{ csrf() }}<input type="hidden" name="action" value="supplier">
+    <div class="field"><label for="s-id">Fournisseur existant</label><select id="s-id" name="supplier_id" required>{% for s in active %}<option value="{{ s.id }}" {{ 'selected' if s.id == p.supplier_id }}>{{ s.name }}</option>{% endfor %}</select></div>
+    <button class="btn" type="submit">Choisir ce fournisseur</button></form><hr>{% endif %}
+  <form class="form" method="post" data-ajax>{{ csrf() }}<input type="hidden" name="action" value="supplier">
+    <fieldset><legend>Nouveau fournisseur</legend>
+      <div class="field"><label for="s-name">Nom</label><input id="s-name" name="name" required minlength="2"></div>
+      <div class="field"><label for="s-phone">Téléphone</label><input id="s-phone" name="phone" inputmode="tel"></div></fieldset>
+    <button class="btn" type="submit">Créer et utiliser ce fournisseur</button></form>
+{% endcall %}
+{% call drawer('d-ligne', 'Ajouter un produit', 'fa-cart-plus', "Exemple : 4 sacs de riz de 25 kg à 15 000 F le sac → 100 kg en stock. Racheté à un autre prix, l'ingrédient forme un nouveau lot : le plus ancien est consommé d'abord.") %}
+  {% if not ingredients %}<p class="notice">Aucun ingrédient : <a href="{{ url_for('pro.stock', est_id=est.id) }}">ajoutez-le d'abord dans Stocks</a>.</p>{% else %}
+  <form class="form" method="post" data-ajax>{{ csrf() }}<input type="hidden" name="action" value="line">
+    <div class="field"><label for="l-ing">Ingrédient</label><select id="l-ing" name="ingredient_id" required data-unit-target="l-unit">{% for i in ingredients %}<option value="{{ i.id }}" data-unit="{{ i.unit }}">{{ i.name }} ({{ units[i.unit] }})</option>{% endfor %}</select></div>
+    <fieldset><legend>Achat</legend><div class="grid g2">
+      <div class="field"><label for="l-pu">Unité d'achat</label><input id="l-pu" name="purchase_unit" list="l-pu-list" required placeholder="Sac, carton, vrac…"><datalist id="l-pu-list">{% for u in purchase_units %}<option value="{{ u }}">{% endfor %}</datalist></div>
+      <div class="field"><label for="l-count">Nombre acheté</label><input id="l-count" name="pack_count" inputmode="decimal" required data-preview="count"></div>
+      <div class="field"><label for="l-per">Quantité par unité d'achat</label><input id="l-per" name="qty_per_unit" inputmode="decimal" required value="1" data-preview="per"></div>
+      <div class="field"><label for="l-unit">Unité de stock</label><select id="l-unit" name="unit" data-preview="unit">{% for k, v in units.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="l-price">Prix d'achat par unité d'achat (F)</label><input id="l-price" name="price_per_unit" inputmode="decimal" required data-preview="price"></div>
+      <div class="field"><label for="l-lot">Lot (facultatif)</label><input id="l-lot" name="lot" maxlength="40"></div>
+      <div class="field"><label for="l-exp">Péremption (facultatif)</label><input id="l-exp" type="date" name="expiry"></div>
+    </div></fieldset>
+    <p class="notice" data-line-preview aria-live="polite"></p>
+    <button class="btn" type="submit">Ajouter à la facture</button></form>
+  {% endif %}
+{% endcall %}
+{% call drawer('d-piece', 'Joindre la facture du fournisseur', 'fa-paperclip', 'Photo ou PDF, réservé aux personnes habilitées.') %}
+  <form class="form" method="post" enctype="multipart/form-data" data-ajax>{{ csrf() }}<input type="hidden" name="action" value="invoice">
+    <div class="field"><label for="d-file">Photo ou PDF</label><input id="d-file" type="file" name="invoice" required accept="image/*,application/pdf" capture="environment"></div>
+    <button class="btn" type="submit">Joindre</button></form>
+{% endcall %}
+{% call drawer('d-infos', 'Informations de la facture', 'fa-circle-info') %}
+  <form class="form" method="post" data-ajax>{{ csrf() }}<input type="hidden" name="action" value="details">
+    <div class="field"><label for="i-ref">Référence du fournisseur</label><input id="i-ref" name="supplier_reference" value="{{ p.supplier_reference }}" maxlength="60"></div>
+    <div class="field"><label for="i-note">Note</label><input id="i-note" name="note" value="{{ p.note }}" maxlength="255"></div>
+    <button class="btn" type="submit">Enregistrer</button></form>
+{% endcall %}
+{% if p.supplier and p.lines %}{% call drawer('d-enregistrer', 'Enregistrer la facture', 'fa-floppy-disk', "Le stock est chargé et l'achat passe en comptabilité ; non payé, il reste une dette fournisseur.") %}
+  <form class="form" method="post" data-ajax>{{ csrf() }}<input type="hidden" name="action" value="receive">
+    <div class="field"><label for="v-paid">Règlement</label><select id="v-paid" name="paid"><option value="0">À payer plus tard</option><option value="1">Payé maintenant</option></select></div>
+    <div class="field"><label for="v-method">Moyen</label><select id="v-method" name="method">{% for m in pay_methods %}<option value="{{ m }}">{{ methods.get(m, m) }}</option>{% endfor %}</select></div>
+    <button class="btn" type="submit">Enregistrer la facture</button></form>
+{% endcall %}{% endif %}
+{% endif %}
+{% endblock %}

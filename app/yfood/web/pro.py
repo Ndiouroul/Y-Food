@@ -11,7 +11,7 @@ from flask import Blueprint, abort, flash, g, redirect, render_template, request
 from ..db import Session
 from ..models import DailyMenuEntry, Item, Order, Payment
 from ..services import settings as app_settings
-from ..services import (access, accounting_client, accounts, catalog, gpu, inventory, local, orders, payments,
+from ..services import (access, accounting_client, accounts, catalog, inventory, local, orders, payments,
                         quality, referentials, staff, stats, supply, transit, validation)
 from ..utils import DomainError, NotFound, new_id
 from .helpers import base_url, login_required, operational_required
@@ -88,7 +88,7 @@ def account(account_id):
                   subscription=accounts.active_subscription(acc), subscriptions=accounts.subscriptions(acc),
                   plans=referentials.plans(), statement=validation.statement(acc, period),
                   periods=validation.periods(acc), ai_usage=validation.usage_history(acc, 50),
-                  wallet=gpu.balance(g.user.id), pending=[p for p in payments.platform_pending()
+                  pending=[p for p in payments.platform_pending()
                                                           if p.account_id == acc.id])
 
 
@@ -450,6 +450,9 @@ def purchases(est_id):
         action = f.get("action")
         if action == "supplier":
             inventory.save_supplier(g.user, est, f, f.get("supplier_id") or None)
+        elif action == "new":
+            p = inventory.new_invoice(g.user, est)
+            return redirect(url_for("pro.purchase_detail", est_id=est.id, purchase_id=p.id))
         elif action == "purchase":
             inventory.create_purchase(g.user, est, f)
         elif action == "receive":
@@ -472,6 +475,38 @@ def purchases(est_id):
                   purchases=inventory.purchases(est), expenses=inventory.expenses(est),
                   ingredients=inventory.ingredients(est), units=inventory.UNIT_LABELS,
                   categories=inventory.EXPENSE_CATEGORIES, methods=payments.METHODS, pay_methods=inventory.PAY_METHODS)
+
+
+@bp.route("/<est_id>/achats/<purchase_id>", methods=["GET", "POST"])
+def purchase_detail(est_id, purchase_id):
+    """Facture d'achat structurée : vide au départ, remplie par boutons et fenêtres modales, puis réceptionnée."""
+    est = _est(est_id, "purchases.manage")
+    p = inventory._purchase(est, purchase_id)
+    if request.method == "POST":
+        f, action = request.form, request.form.get("action")
+        if action == "supplier":
+            inventory.invoice_supplier(g.user, est, p.id, f)
+        elif action == "details":
+            inventory.invoice_details(g.user, est, p.id, f)
+        elif action == "line":
+            inventory.invoice_add_line(g.user, est, p.id, f)
+        elif action == "remove_line":
+            inventory.invoice_remove_line(g.user, est, p.id, f.get("index", -1))
+        elif action == "invoice":
+            inventory.attach_invoice(g.user, est, p.id, request.files.get("invoice"))
+        elif action == "receive":
+            inventory.receive_purchase(g.user, est, p.id, f.get("paid") == "1", f.get("method"))
+            flash("Facture enregistrée : stock chargé et comptabilité mise à jour.", "success")
+        elif action == "pay":
+            inventory.pay_purchase(g.user, est, p.id, f.get("method"))
+        elif action == "cancel":
+            inventory.cancel_purchase(g.user, est, p.id)
+        else:
+            abort(400)
+        return redirect(url_for("pro.purchase_detail", est_id=est.id, purchase_id=p.id))
+    return render("pro/purchase.html", est, p=p, suppliers=inventory.suppliers(est, True),
+                  ingredients=inventory.ingredients(est), units=inventory.UNIT_LABELS, methods=payments.METHODS,
+                  pay_methods=inventory.PAY_METHODS, purchase_units=inventory.PURCHASE_UNITS)
 
 
 # ============================================================ approvisionnement entre professionnels

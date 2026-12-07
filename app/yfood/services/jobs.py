@@ -62,6 +62,8 @@ def tick():
     _step(report, "unconfirmed_alerts", alert_unconfirmed)
     _step(report, "menus", catalog.run_menu_schedule)
     _step(report, "validations", validation.process_queue)
+    from . import reviews
+    _step(report, "ai_reviews", reviews.process)
     _step(report, "transit", transit.process_pending)
     try:
         from . import relay
@@ -70,6 +72,8 @@ def tick():
         pass
     from . import platform
     _step(report, "backups", platform.scheduled)
+    from . import graph
+    _step(report, "graph", graph.sync)
     day = accounts.local_now().date()
     run = claim_job("daily", f"daily:{day.isoformat()}")
     Session.commit()

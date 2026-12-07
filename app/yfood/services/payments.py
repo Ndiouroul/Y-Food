@@ -22,7 +22,7 @@ from . import access
 from .common import audit, emit, next_number, notify
 
 METHODS = {"wave": "Wave", "orange_money": "Orange Money", "cash": "Espèces", "card": "Carte bancaire",
-           "gpu_wallet": "Rémunération GPU", "cod": "Paiement à la livraison (Y-Transit)", "bank": "Virement"}
+           "cod": "Paiement à la livraison (Y-Transit)", "bank": "Virement"}
 MOBILE = ("wave", "orange_money")
 COUNTER = ("cash", "card", "wave", "orange_money")
 STATUS = {"pending": "En attente", "confirmed": "Confirmé", "failed": "Échoué", "cancelled": "Annulé",
@@ -162,27 +162,6 @@ def record_counter_payment(user, est, order, method, amount=None, provider_refer
     return _confirm(pay, "staff", user, ref), money(received - remaining)
 
 
-def pay_order_with_wallet(user, order):
-    """Le client règle avec sa rémunération GPU (portefeuille distinct de la comptabilité métier)."""
-    from . import gpu
-    order = Session.scalar(lock_row(select(Order).where(Order.id == order.id)))
-    if not user or order.customer_user_id != user.id:
-        raise Forbidden("Seul le client connecté règle avec son portefeuille.")
-    if order.payment_status == "paid" or order.status in ("cancelled", "rejected"):
-        raise Conflict("Commande déjà réglée ou close.")
-    amount = money(order.total - (order.amount_paid - order.amount_refunded))
-    cancel_pending_for_order(order)
-    pay = Payment(reference=next_number("PAY"), purpose="order", purpose_id=order.id,
-                  establishment_id=order.establishment_id, account_id=order.establishment.account_id,
-                  payer_user_id=user.id, method="gpu_wallet", amount=amount)
-    Session.add(pay)
-    Session.flush()
-    gpu.debit(user, amount, f"pay:{pay.id}", {"payment": pay.reference})
-    emit("gpu.wallet.spent", pay.id, amount=amount, reference=pay.reference,
-         dims={"scope_id": "platform", "party_id": user.id, "item_id": order.id, "category": "gpu_wallet"})
-    return _confirm(pay, "wallet", user)
-
-
 def record_cod(order):
     """Livraison confirmée avec paiement à la livraison : Y-Transit a collecté pour le compte de l'établissement."""
     amount = money(order.total - (order.amount_paid - order.amount_refunded))
@@ -243,12 +222,6 @@ def refund(user, est, payment_id, amount, reason, key=None):
     pay.status = "refunded" if pay.refunded_amount >= pay.amount else "partially_refunded"
     order.amount_refunded = money(order.amount_refunded + amount)
     order.payment_status = "refunded" if order.amount_refunded >= order.amount_paid else "partially_refunded"
-    if pay.method == "gpu_wallet":
-        from . import gpu
-        gpu.credit_refund(pay.payer_user_id, amount, r.id, pay.reference)
-        emit("gpu.wallet.spent", r.id, amount=-amount, reference=pay.reference,
-             dims={"scope_id": "platform", "party_id": pay.payer_user_id, "item_id": order.id,
-                   "category": "gpu_wallet"})
     emit("order.payment.refunded", r.id, amount=amount, method=pay.method, reference=pay.reference,
          after_sale=order.sale_recorded, dims=_dims(order, "refund"))
     from .orders import notify_customer
@@ -289,17 +262,13 @@ def provider_webhook(provider, raw_body, signature):
 
 # ------------------------------------------------------------------ paiements de la plateforme (abonnements, IA)
 def create_platform_payment(user, account, purpose, purpose_id, amount, method, reference=""):
-    if method not in ("wave", "orange_money", "gpu_wallet"):
+    if method not in ("wave", "orange_money"):
         raise DomainError("Moyen de paiement invalide.")
     pay = Payment(reference=next_number("PAY"), purpose=purpose, purpose_id=purpose_id, account_id=account.id,
                   payer_user_id=user.id, method=method, amount=money(amount),
                   note=(reference or "").strip()[:255])
     Session.add(pay)
     Session.flush()
-    if method == "gpu_wallet":
-        from . import gpu
-        gpu.debit(user, pay.amount, f"pay:{pay.id}", {"payment": pay.reference})
-        _confirm(pay, "wallet", user)
     return pay
 
 

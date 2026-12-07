@@ -57,7 +57,7 @@ class Config:
         self.WAVE_WEBHOOK_SECRET = os.getenv("WAVE_WEBHOOK_SECRET", "")
         self.ORANGE_MONEY_WEBHOOK_SECRET = os.getenv("ORANGE_MONEY_WEBHOOK_SECRET", "")
 
-        # Jeton de service (contributions GPU poussées par Workshop Cloud / GPUServeur, métriques internes).
+        # Jeton de service (métriques internes). La gestion des GPU relève entièrement de Y-GPU.
         self.SERVICE_TOKEN = os.getenv("YFOOD_SERVICE_TOKEN", "")
         # Serveur GPU Cons (Y-GPU, readme_cons §11) : validation IA et génération. Sans configuration ou sans
         # instance disponible (503) : moteur local de repli.
@@ -69,10 +69,6 @@ class Config:
         self.YGPU_VALIDATION_TIMEOUT = float(os.getenv("YGPU_VALIDATION_TIMEOUT", "30") or 30)
         self.YGPU_CONVERSATION_TIMEOUT = float(os.getenv("YGPU_CONVERSATION_TIMEOUT", "60") or 60)
         self.YGPU_USER_AGENT = "Y-Food/1"
-        # Ancien Workshop Cloud (allocations GPU des utilisateurs).
-        self.WORKSHOP_URL = (os.getenv("WORKSHOP_URL") or "").rstrip("/")
-        self.WORKSHOP_TOKEN = os.getenv("WORKSHOP_TOKEN", "")
-        self.WORKSHOP_TIMEOUT = float(os.getenv("WORKSHOP_TIMEOUT_SECONDS", "20") or 20)
         # Y-Transit (API partenaires v1). Sans URL ni clé : la livraison n'est pas proposée.
         self.YTRANSIT_URL = (os.getenv("YTRANSIT_URL") or "").rstrip("/")
         self.YTRANSIT_API_KEY = os.getenv("YTRANSIT_API_KEY", "")
