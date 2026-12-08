@@ -30,7 +30,7 @@ def register_device(user, est, name):
     name = (name or "").strip()[:80]
     if len(name) < 2:
         raise DomainError("Nommez l'appareil.")
-    accounts.check_capacity(est.account, "devices")
+    accounts.check_capacity(est, "devices")
     raw = "yfd_" + token(32)
     dev = LocalDevice(establishment_id=est.id, user_id=user.id, name=name, token_hash=sha256(raw))
     Session.add(dev)

@@ -11,6 +11,14 @@ from sqlalchemy import select
 
 from yfood.db import Session
 from yfood.models import (DailyMenuEntry, Ingredient, Item, Order, Payment, StockMovement, TransitMission)
+
+
+class F(dict):
+    """Formulaire minimal (MultiDict) : les listes sont passées sous « clé[] »."""
+    def getlist(self, k):
+        return self.get(k + "[]", [])
+
+
 from yfood.services import accounting_client, inventory, local, orders, payments, supply, transit
 from yfood.utils import Conflict, DomainError
 
@@ -165,16 +173,48 @@ def test_limited_quantity_and_holds(client, world):
 
 def test_daily_menu_limit(client, world):
     est, owner = world["resto"], world["owner"]
-    entry = Session.scalar(select(DailyMenuEntry))
+    entry = Session.scalar(select(DailyMenuEntry).where(DailyMenuEntry.quantity_limit.is_not(None)))
     order = place(client, est, [{"item_id": entry.item_id, "entry_id": entry.id, "quantity": "3"}],
                   mode="pickup", payment_mode="on_pickup", idem="ck_menu_00000000001")
     assert order.lines[0].unit_price == Decimal("2000")  # prix du menu
     orders.confirm(owner, est, order.id)
     Session.flush(); Session.refresh(entry)
     assert entry.sold == 3
-    # Le mafé n'est pas à la carte permanente.
+    # Sans entry_id, le plat est rattaché au menu ouvert qui le propose (prix et quantité du menu).
+    line = orders.price_line(est, {"item_id": entry.item_id, "quantity": "1"})
+    assert line["entry"].id == entry.id and line["unit_price"] == Decimal("2000")
+
+
+def test_generic_dish_only_sold_through_open_menu(client, world):
+    from datetime import datetime
+    from yfood.services import catalog
+    est, owner = world["resto"], world["owner"]
+    dish = catalog.save_item(owner, est, F({"name": "Soupe kandia", "category_code": "plat", "price": "2500",
+                                            "description": "Soupe de gombo à l'huile de palme.", "halal": "1",
+                                            "ingredients": "Gombo, huile de palme, poisson fumé"}))
+    assert dish.in_catalog is False and dish.halal is True and dish.section_id is None
+    dish.validated_version, dish.validation_status = dish.version, "accepted"
+    dish.public = catalog.snapshot(dish)
+    Session.flush()
+    with pytest.raises(DomainError):  # dans aucun menu
+        orders.price_line(est, {"item_id": dish.id, "quantity": "1"})
+    for m in catalog.menus(est):  # le package Classique permet 3 menus : on libère la place
+        if m.title != "Déjeuner et dîner":
+            m.status = "archived"
+    dinner = catalog.save_menu(owner, est, F({"title": "Dîner", "available_from": "19:00", "available_until": "23:00"}))
+    catalog.save_entries(owner, est, dinner, F({"item_id[]": [dish.id]}))
+    dinner.status = "published"  # (le package Découverte limite le nombre de menus publiés via publish_menu)
+    Session.flush()
+    at = lambda h: datetime.combine(catalog.accounts.local_now().date(), datetime.min.time()).replace(hour=h)
+    assert catalog.menu_open(dinner, at(20)) and not catalog.menu_open(dinner, at(12))
+    assert dinner not in catalog.current_menus(est, at(12)) and dinner in catalog.current_menus(est, at(20))
+    late = catalog.save_menu(owner, est, F({"title": "Nuit", "available_from": "22:00", "available_until": "02:00"}))
+    late.status = "published"
+    assert catalog.menu_open(late, at(1)) and catalog.menu_open(late, at(23)) and not catalog.menu_open(late, at(3))
+    with pytest.raises(DomainError):  # 4e menu refusé (Classique : 3 menus)
+        catalog.save_menu(owner, est, F({"title": "Goûter"}))
     with pytest.raises(DomainError):
-        orders.price_line(est, {"item_id": entry.item_id, "quantity": "1"})
+        catalog.save_menu(owner, est, F({"title": ""}))
 
 
 def test_online_payment_webhook_gates_kitchen(client, world, app):
@@ -240,10 +280,12 @@ def test_delivery_with_ytransit(client, world, monkeypatch):
     fake = FakeTransit()
     monkeypatch.setattr(transit, "_call", fake)
     est.delivery = True
+    est.lat, est.lng = 14.7190, -17.4500  # ≈ 4,34 km du client : 6,5 km estimés → 500 + 150 × 6,5 = 1 475 → 1 500 F
     est.order_rules = {**est.order_rules, "payment_modes": ["on_delivery", "on_pickup"]}
     Session.commit()
     dest = {"address": "Rue 10, Médina", "region": "Dakar", "department": "Dakar", "commune_code": "DAK-MEDINA",
-            "recipient_name": "Fatou", "recipient_phone": "+221770002233"}
+            "recipient_name": "Fatou", "recipient_phone": "+221770002233",
+            "lat": "14.6800", "lng": "-17.4500", "landmark": "Derrière la mosquée"}
     order = place(client, est, [{"item_id": item(est, "Yassa poulet").id, "quantity": "1"}], mode="delivery",
                   payment_mode="on_delivery", quoted_fee="1500", idem="ck_dlv_000000000001", **dest)
     assert order.delivery_fee == Decimal("1500") and order.total == Decimal("3500")
@@ -252,9 +294,13 @@ def test_delivery_with_ytransit(client, world, monkeypatch):
     orders.complete_preparation(owner, est, order.id)
     Session.commit()
     mission = Session.scalar(select(TransitMission))
+    assert mission.external_id is None  # « livraison en cours de traitement » : le worker transmet
+    transit.process_pending()
+    Session.commit()
+    Session.refresh(mission)
     assert order.status == "handoff_to_transit" and mission.external_id == "dlv_ext_1"
     assert mission.pickup_code == "4821" and "phone" not in mission.courier and mission.cod_amount == Decimal("3500")
-    assert fake.calls[-1][2] == f"yfood-{order.id}"
+    assert [c[2] for c in fake.calls if c[:2] == ("POST", "/deliveries")] == [f"yfood-{order.id}"]
     # Renvoi : pas de deuxième mission.
     transit.request_for(order)
     assert Session.query(TransitMission).count() == 1 and sum(1 for c in fake.calls if c[1] == "/deliveries") == 1
@@ -288,7 +334,8 @@ def test_transit_unreachable_retries_without_duplicate(client, world, monkeypatc
     monkeypatch.setattr(transit, "_call", fake)
     order = place(client, est, [{"item_id": item(est, "Yassa poulet").id, "quantity": "1"}], mode="delivery",
                   payment_mode="on_delivery", idem="ck_dlv_000000000002", address="Rue 2, Plateau",
-                  region="Dakar", department="Dakar", commune_code="DAK-DAKARPLATEAU", recipient_name="Ali", recipient_phone="+221770004455")
+                  region="Dakar", department="Dakar", commune_code="DAK-DAKARPLATEAU", recipient_name="Ali", recipient_phone="+221770004455",
+                  lat="14.67", lng="-17.43", landmark="Face à la pharmacie")
 
     def down(*a, **k):
         raise transit.TransitUnavailable("réseau")
@@ -296,6 +343,7 @@ def test_transit_unreachable_retries_without_duplicate(client, world, monkeypatc
     orders.confirm(owner, est, order.id)
     orders.start_preparation(owner, est, order.id)
     orders.complete_preparation(owner, est, order.id)
+    transit.process_pending()
     mission = Session.scalar(select(TransitMission))
     assert mission.external_id is None and mission.next_attempt_at is not None
     monkeypatch.setattr(transit, "_call", fake)
@@ -389,30 +437,6 @@ def test_b2b_supply(world):
     seller = accounting_client.call("dashboard", {"scope_id": depot.id})
     buyer = accounting_client.call("dashboard", {"scope_id": resto.id})
     assert Decimal(seller["b2b_revenue"]) == Decimal("42000") and Decimal(buyer["purchases"]) == Decimal("42000")
-
-
-def test_validation_pipeline_local_engine(world):
-    from yfood.services import catalog, validation
-    est, owner = world["resto"], world["owner"]
-
-    class F(dict):
-        def getlist(self, k):
-            return self.get(k + "[]", [])
-    it = catalog.save_item(owner, est, F({"name": "Poulet braisé", "category_code": "plat", "price": "3000",
-                                          "description": "Poulet mariné et braisé au feu de bois.",
-                                          "ingredients": "Poulet, oignon, citron"}))
-    Session.commit()
-    validation.process_queue()
-    Session.commit()
-    Session.flush(); Session.refresh(it)
-    assert it.validation_status in ("accepted", "review", "rejected")
-    bad = catalog.save_item(owner, est, F({"name": "Chargeur de téléphone", "category_code": "plat",
-                                           "price": "3000", "description": "Câble USB pour smartphone"}))
-    Session.commit()
-    validation.process_queue()
-    Session.commit()
-    Session.flush(); Session.refresh(bad)
-    assert bad.validation_status in ("rejected", "review") and not catalog.is_public(bad)
 
 
 def test_accounting_access_isolation(client, world):

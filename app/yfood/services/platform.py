@@ -40,7 +40,159 @@ MIGRATIONS = [
     ("0005_territory", "Région et département de l'établissement (référentiel national partagé avec Y-Transit)",
      lambda c: (migrations.add_column(c, "establishments", "region", "VARCHAR(80) NOT NULL DEFAULT ''"),
                 migrations.add_column(c, "establishments", "department", "VARCHAR(80) NOT NULL DEFAULT ''"))),
+    ("0006_ygpu_only_validation", "Validation par Y-GPU uniquement : créateur avisé, essais espacés, plus de coût IA",
+     lambda c: (migrations.add_column(c, "validation_jobs", "requested_by_id", "VARCHAR(32) NULL"),
+                migrations.add_column(c, "validation_jobs", "next_attempt_at", "TIMESTAMP NULL"),
+                _drop_column(c, "validation_jobs", "cost"), _drop_column(c, "validation_jobs", "gpu_seconds"))),
+    ("0007_structure_validation", "Structure : coordonnées propres, logo ; structure et établissement validés par Y-GPU",
+     lambda c: (migrations.add_column(c, "business_accounts", "phone2", "VARCHAR(30) NOT NULL DEFAULT ''"),
+                migrations.add_column(c, "business_accounts", "email", "VARCHAR(160) NOT NULL DEFAULT ''"),
+                migrations.add_column(c, "business_accounts", "email2", "VARCHAR(160) NOT NULL DEFAULT ''"),
+                migrations.add_column(c, "business_accounts", "address", "VARCHAR(255) NOT NULL DEFAULT ''"),
+                migrations.add_column(c, "business_accounts", "logo_key", "VARCHAR(255) NOT NULL DEFAULT ''"),
+                migrations.add_column(c, "business_accounts", "validation_status",
+                                      "VARCHAR(10) NOT NULL DEFAULT 'accepted'"),
+                migrations.add_column(c, "establishments", "validation_status",
+                                      "VARCHAR(10) NOT NULL DEFAULT 'accepted'"),
+                migrations.add_column(c, "establishments", "auto_publish", "BOOLEAN NOT NULL DEFAULT TRUE"))),
+    ("0008_checkout_payouts_profile", "Panier multi-restaurants, paiements centralisés et reversements ; profil, "
+     "connexion Google, approbation du personnel par le propriétaire",
+     lambda c: (migrations.add_column(c, "users", "avatar_key", "VARCHAR(255) NOT NULL DEFAULT ''"),
+                migrations.add_column(c, "users", "bio", "TEXT NOT NULL DEFAULT ''"),
+                migrations.add_column(c, "users", "address", "VARCHAR(255) NOT NULL DEFAULT ''"),
+                migrations.add_column(c, "users", "lat", "DOUBLE PRECISION NULL"),
+                migrations.add_column(c, "users", "lng", "DOUBLE PRECISION NULL"),
+                migrations.add_column(c, "users", "google_sub", "VARCHAR(64) NULL UNIQUE"),
+                migrations.add_column(c, "users", "whatsapp_opt_in", "BOOLEAN NOT NULL DEFAULT FALSE"),
+                _widen(c, "staff_members", "status", "VARCHAR(16)"),
+                migrations.add_column(c, "staff_members", "approved_by_id", "VARCHAR(32) NULL"),
+                migrations.add_column(c, "staff_members", "approved_at", "TIMESTAMP NULL"),
+                migrations.add_column(c, "orders", "group_id", "VARCHAR(32) NULL"),
+                migrations.add_column(c, "transit_missions", "group_id", "VARCHAR(32) NULL UNIQUE"),
+                migrations.add_column(c, "payments", "provider", "VARCHAR(12) NOT NULL DEFAULT ''"),
+                migrations.add_column(c, "payments", "checkout_url", "VARCHAR(500) NOT NULL DEFAULT ''"),
+                migrations.add_column(c, "payments", "provider_token", "VARCHAR(80) NOT NULL DEFAULT ''"))),
+    ("0009_whatsapp_notifications", "Notifications importantes doublées sur WhatsApp (envoi par le worker)",
+     lambda c: migrations.add_column(c, "notifications", "whatsapp_status", "VARCHAR(8) NOT NULL DEFAULT ''")),
+    ("0010_api_tokens", "Jetons d'accès du front-end séparé et de l'application mobile (révocables)",
+     lambda c: (migrations.add_column(c, "login_sessions", "token_hash", "VARCHAR(64) NULL UNIQUE"),
+                migrations.add_column(c, "login_sessions", "expires_at", "TIMESTAMP NULL"))),
+    ("0011_generic_dishes", "Plats génériques (mention halal) et menus permanents à plage horaire",
+     lambda c: (migrations.add_column(c, "items", "halal", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                _drop_not_null(c, "daily_menus", "start_date"), _drop_not_null(c, "daily_menus", "end_date"),
+                _menus_only(c))),
+    ("0012_visibility_plans", "Packages Classique, Extra, Supérieur, Élite (visibilité et menus publiés à la fois)",
+     lambda c: (migrations.add_column(c, "plans", "max_menus", "INTEGER NOT NULL DEFAULT 3"), _new_plans(c),
+                _direct_products(c))),
+    ("0013_dish_cuisine", "Cuisine d'origine des plats (sénégalaise, chinoise, française…) pour la recherche",
+     lambda c: migrations.add_column(c, "items", "cuisine", "VARCHAR(20) NOT NULL DEFAULT ''")),
+    ("0014_plan_followers", "Nombre d'abonnés par établissement selon le package (Élite : illimité)",
+     lambda c: (migrations.add_column(c, "plans", "max_followers", "INTEGER NOT NULL DEFAULT 100"),
+                _plan_followers(c))),
+    ("0015_qualification_from_validation", "La qualification des structures suit le verdict de Y-GPU",
+     lambda c: c.execute(text("UPDATE business_accounts SET qualification_status = 'qualified', qualified_at = "
+                              "CURRENT_TIMESTAMP WHERE validation_status = 'accepted' AND qualification_status IN "
+                              "('pending', 'review')"))),
+    ("0016_structure_identity", "Structure : NINEA, couverture et position ; activités choisies par établissement",
+     lambda c: (migrations.add_column(c, "business_accounts", "ninea", "VARCHAR(30) NOT NULL DEFAULT ''"),
+                migrations.add_column(c, "business_accounts", "cover_key", "VARCHAR(255) NOT NULL DEFAULT ''"),
+                migrations.add_column(c, "business_accounts", "lat", "DOUBLE PRECISION"),
+                migrations.add_column(c, "business_accounts", "lng", "DOUBLE PRECISION"))),
+    ("0017_establishment_packages", "Package, votes et comptabilité par établissement ; package caché Privilège",
+     lambda c: (migrations.add_column(c, "plans", "hidden", "BOOLEAN NOT NULL DEFAULT FALSE"),
+                migrations.add_column(c, "subscriptions", "establishment_id", "VARCHAR(32)"),
+                migrations.add_column(c, "subscriptions", "granted_by_id", "VARCHAR(32)"),
+                migrations.add_column(c, "subscriptions", "note", "VARCHAR(255) NOT NULL DEFAULT ''"),
+                migrations.add_column(c, "establishments", "plan_code", "VARCHAR(24) NOT NULL DEFAULT 'classique'"),
+                migrations.add_column(c, "establishments", "vote_count", "INTEGER NOT NULL DEFAULT 0"),
+                _packages_to_establishments(c))),
 ]
+
+
+def _packages_to_establishments(conn):
+    """Les abonnements des structures passent à leur premier établissement (le plus ancien) ; les autres
+    établissements démarrent au package Classique."""
+    rows = conn.execute(text("SELECT id, account_id, plan_code, status FROM subscriptions "
+                             "WHERE establishment_id IS NULL")).all()
+    for sub_id, account_id, plan_code, status in rows:
+        est = conn.execute(text("SELECT id FROM establishments WHERE account_id = :a ORDER BY created_at LIMIT 1"),
+                           {"a": account_id}).first()
+        if not est:
+            continue
+        conn.execute(text("UPDATE subscriptions SET establishment_id = :e WHERE id = :s"), {"e": est[0], "s": sub_id})
+        if status == "active":
+            conn.execute(text("UPDATE establishments SET plan_code = :p WHERE id = :e"), {"p": plan_code, "e": est[0]})
+
+
+def _plan_followers(conn):
+    from .referentials import PLAN_FOLLOWERS
+    for code, limit in PLAN_FOLLOWERS.items():
+        conn.execute(text("UPDATE plans SET max_followers = :n WHERE code = :c"), {"n": limit, "c": code})
+
+
+def _direct_products(conn):
+    """Correctif de 0011 : seuls les restaurants vendent par menus ; bars, glaciers, pâtisseries, commerces et
+    fournisseurs publient leurs produits directement."""
+    import json
+    from .referentials import uses_menus
+    if not migrations.has_column(conn, "items", "in_catalog"):
+        return
+    for est_id, codes in conn.execute(text("SELECT id, activity_codes FROM establishments")).all():
+        codes = json.loads(codes) if isinstance(codes, str) else codes
+        if not uses_menus(codes):
+            conn.execute(text("UPDATE items SET in_catalog = TRUE WHERE establishment_id = :e"), {"e": est_id})
+
+
+def _new_plans(conn):
+    """Renomme les anciens packages (mêmes lignes, donc mêmes abonnements) et applique la nouvelle grille."""
+    from .referentials import DEFAULT_PLANS, LEGACY_PLANS
+    if not migrations.has_column(conn, "plans", "code"):
+        return
+
+    for old, code in LEGACY_PLANS.items():
+        if conn.execute(text("SELECT 1 FROM plans WHERE code = :c"), {"c": code}).first():
+            continue
+        conn.execute(text("UPDATE plans SET code = :n WHERE code = :o"), {"n": code, "o": old})
+        conn.execute(text("UPDATE business_accounts SET plan_code = :n WHERE plan_code = :o"), {"n": code, "o": old})
+        conn.execute(text("UPDATE subscriptions SET plan_code = :n WHERE plan_code = :o"), {"n": code, "o": old})
+    for pos, (code, name, price, days, est, items, menus, entries, staff, devices, vals, total) in enumerate(DEFAULT_PLANS):
+        conn.execute(text(
+            "UPDATE plans SET name = :name, price = :price, duration_days = :days, max_establishments = :est, "
+            "max_items = :items, max_daily_menus = :menus, max_menu_entries = :entries, max_staff = :staff, "
+            "max_devices = :devices, included_validations = :vals, max_menus = :total, position = :pos, "
+            "provisional = FALSE, active = TRUE WHERE code = :code"),
+            dict(code=code, name=name, price=price, days=days, est=est, items=items, menus=menus, entries=entries,
+                 staff=staff, devices=devices, vals=vals, total=total, pos=pos))
+
+
+
+def _drop_not_null(conn, table, column):
+    if conn.dialect.name == "postgresql" and migrations.has_column(conn, table, column):
+        conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN {column} DROP NOT NULL"))
+
+
+def _menus_only(conn):
+    """Les plats des restaurants ne se vendent plus qu'à travers un menu : la « carte permanente » et les heures
+    propres aux plats disparaissent (le catalogue B2B des fournisseurs reste permanent)."""
+    from .referentials import SUPPLY_CLASSES
+    if not migrations.has_column(conn, "items", "in_catalog"):
+        return
+    supply = ", ".join(f"'{c}'" for c in SUPPLY_CLASSES)
+    conn.execute(text(
+        "UPDATE items SET in_catalog = FALSE, section_id = NULL, available_from = '', available_until = '' "
+        "WHERE establishment_id IN (SELECT e.id FROM establishments e JOIN business_accounts a "
+        f"ON a.id = e.account_id WHERE a.seller_class NOT IN ({supply}))"))
+
+
+def _widen(conn, table, column, ddl):
+    if conn.dialect.name == "postgresql" and migrations.has_column(conn, table, column):
+        conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN {column} TYPE {ddl}"))
+
+
+def _drop_column(conn, table, column):
+    """Colonne devenue inutile (PostgreSQL ; une base SQLite de test est recréée à chaque fois)."""
+    if conn.dialect.name == "postgresql" and migrations.has_column(conn, table, column):
+        conn.execute(text(f"ALTER TABLE {table} DROP COLUMN {column}"))
 
 
 def upgrade():

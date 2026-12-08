@@ -39,15 +39,15 @@
   <div class="side-title">Plateforme</div>
   {{ nav('admin.home', 'fa-gauge-high', 'Vue d\'ensemble') }}
   {% if has_any('admin', 'moderator') %}{{ nav('admin.qualification', 'fa-id-badge', 'Qualification') }}
-  {{ nav('admin.ai_reviews', 'fa-microchip', 'Analyses IA des éléments') }}
-  {{ nav('admin.validations', 'fa-wand-magic-sparkles', 'Validations IA') }}
+  {{ nav('admin.ai_reviews', 'fa-microchip', 'Validation des éléments') }}
+  {{ nav('admin.validations', 'fa-wand-magic-sparkles', 'Plats à trancher') }}
   {{ nav('admin.ratings', 'fa-star', 'Avis') }}{% endif %}
   {% if has_any('admin', 'support', 'moderator') %}{{ nav('admin.orders_page', 'fa-receipt', 'Commandes', 'admin.order') }}{% endif %}
   {{ nav('admin.establishments', 'fa-store', 'Établissements') }}
   {% if has_any('admin', 'support') %}{{ nav('admin.transit_page', 'fa-motorcycle', 'Missions Y-Transit') }}{% endif %}
   {% if has_any('admin', 'accountant') %}
   <div class="side-title">Finances</div>
-  {{ nav('admin.payments_page', 'fa-money-bill-wave', 'Paiements & retraits GPU') }}
+  {{ nav('admin.payments_page', 'fa-money-bill-wave', 'Paiements') }}
   {{ nav('admin.accounting', 'fa-book', 'Comptabilité') }}{% endif %}
   <div class="side-title">Administration</div>
   {% if has_any('admin', 'support') %}{{ nav('admin.users', 'fa-users', 'Comptes') }}{{ nav('admin.observability', 'fa-heart-pulse', 'Observabilité') }}{% endif %}

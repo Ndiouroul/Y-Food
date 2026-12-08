@@ -7,7 +7,7 @@
 {% call period_form(params) %}<select name="scope_id"><option value="">Tous les périmètres</option>{% for k, v in names.items() %}<option value="{{ k }}" {{ 'selected' if params.scope_id == k }}>{{ v }}</option>{% endfor %}</select>{% endcall %}
 {{ overview(data) }}
 <div class="grid g3" style="margin-top:1rem">
-  <div class="card card-body"><h3>Revenus Y-Food</h3><dl class="kv"><dt>Abonnements</dt><dd>{{ data.subscription_revenue | fcfa }}</dd><dt>Services IA</dt><dd>{{ data.ai_revenue | fcfa }}</dd></dl></div>
+  <div class="card card-body"><h3>Revenus Y-Food</h3><dl class="kv"><dt>Abonnements</dt><dd>{{ data.subscription_revenue | fcfa }}</dd></dl></div>
   <div class="card card-body"><h3>Contrôles</h3>
     <form method="post" class="row">{{ csrf() }}<input type="hidden" name="op" value="integrity"><button class="btn btn-sm btn-outline">Vérifier l'intégrité du journal</button></form>
     <form method="post" class="row" style="margin-top:.5rem">{{ csrf() }}<input type="hidden" name="op" value="close"><input type="date" name="day" required><button class="btn btn-sm">Clôturer la journée</button></form></div>

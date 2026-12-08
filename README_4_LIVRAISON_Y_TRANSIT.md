@@ -110,6 +110,23 @@ Y-Food ne doit pas transmettre inutilement les détails privés de la
 commande alimentaire au livreur. Le niveau de détail visible par le
 livreur doit être limité aux besoins logistiques.
 
+## 4.5 Demande asynchrone et panier multi-restaurants (refonte v2)
+
+-   La demande est **enregistrée** quand la cuisine a terminé ; le client voit « Livraison en cours de
+    traitement ». Le worker la transmet à Y-Transit (clé d'idempotence `yfood-<panier ou commande>`, aucune
+    recréation en cas de réponse perdue) ; le client voit ensuite « en cours » quand un livreur accepte, puis
+    « livrée ».
+-   Un panier de plusieurs restaurants donne **une seule mission**, transmise quand tous les restaurants sont
+    prêts (un restaurant retiré du panier ne bloque pas les autres). Le corps contient `pickups` : un point de
+    collecte par restaurant (adresse, position, contact, code de remise, **plats : nom, photo, description,
+    quantité**), et `dropoff` : adresse, **repère**, position de l'épingle, destinataire.
+-   Le livreur voit tous les colis et tous les points de collecte et **accepte tout ou rien** (côté Y-Transit).
+-   Tarif : `POST /deliveries/estimate` avec tous les points ; Y-Transit applique sa grille (forfait + prix au km
+    de la tournée complète calculée par OSRM + supplément par arrêt supplémentaire, arrondi, minimum).
+    Le prix est affiché au client avant paiement. Pas de négociation au lancement ; prime automatique payée par
+    la plateforme si aucun livreur n'accepte (côté Y-Transit).
+-   Les copies WhatsApp des notifications concernent aussi les livreurs (côté Y-Transit).
+
 # 5. Sélection du meilleur livreur
 
 La sélection du livreur est entièrement gérée par Y-Transit.
@@ -257,12 +274,17 @@ définies dans un accord commun et enregistrées dans les deux systèmes.
 Le prix des produits, les frais de livraison et les éventuels frais de
 service doivent rester distincts.
 
-Avant le lancement, les projets doivent arrêter : - Qui encaisse le
-client. - À quel moment le paiement est considéré confirmé. - Qui
-collecte les frais de livraison. - Comment Y-Transit facture sa
-prestation. - Comment les remboursements sont déclenchés. - Comment sont
-gérés les paiements en espèces ou à la livraison. - Comment les
-transactions sont rapprochées entre les systèmes.
+Décisions (refonte v2) :
+
+-   **Qui encaisse** : la plateforme, une seule fois pour tout le panier (plats + frais de service + livraison),
+    via PayDunya.
+-   **Confirmation** : notification serveur PayDunya vérifiée, puis relecture de la facture.
+-   **Frais de livraison** : collectés par la plateforme, reversés à Y-Transit à la remise (moins la commission
+    livraison, par défaut 100 F par panier), par reversements groupés vers `YTRANSIT_PAYOUT_ACCOUNT`.
+-   **Remboursements** : automatiques pour la part d'une commande annulée avant validation par la caisse ou
+    refusée ; la livraison est remboursée si tout le panier est annulé (mission annulée).
+-   **Paiement à la livraison** : conservé pour les commandes d'un seul restaurant passées par l'ancien parcours ;
+    le panier du nouveau front-end est toujours payé avant préparation.
 
 Une confirmation de paiement ne doit pas être déduite d'une simple
 redirection navigateur. Les notifications du prestataire de paiement ou

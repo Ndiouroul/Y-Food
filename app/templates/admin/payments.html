@@ -3,7 +3,7 @@
 {% block title %}Paiements{% endblock %}
 {% block main %}
 {% call page_head('Paiements de la plateforme', 'Vérification par une personne différente du payeur, référence de transaction obligatoire') %}{% endcall %}
-<div class="card"><div class="card-head"><h3>Abonnements et relevés IA à vérifier</h3></div>
+<div class="card"><div class="card-head"><h3>Abonnements à vérifier</h3></div>
   {% if pending %}<div class="table-wrap"><table class="table"><tbody>{% for p in pending %}<tr><td class="mono">{{ p.reference }}</td><td>{{ account_names.get(p.account_id, '') }}<div class="small muted">{{ p.purpose }} · {{ users[p.payer_user_id].email if p.payer_user_id in users else '' }}</div></td><td>{{ p.amount | fcfa }} · {{ methods.get(p.method) }}</td><td class="small muted">{{ p.note }}</td>
     <td><form class="row" method="post">{{ csrf() }}<input type="hidden" name="action" value="confirm"><input type="hidden" name="payment_id" value="{{ p.id }}"><input name="reference" placeholder="Réf. opérateur" required><button class="btn btn-sm">Confirmer</button></form></td></tr>{% endfor %}</tbody></table></div>
   {% else %}{{ empty('fa-money-bill-wave', 'Aucun paiement en attente.') }}{% endif %}</div>

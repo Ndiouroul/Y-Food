@@ -10,7 +10,10 @@ Contrat utilisé : l'API partenaires v1 de Y-Transit (projet Cons Y-Transit, ``/
   externe = numéro de commande, réconciliation sans recréation ;
 - les événements entrants sont authentifiés, validés, associés à une mission connue, dédupliqués,
   enregistrés, et n'appliquent une transition que si elle est valide ;
-- données transmises limitées au besoin logistique (pas le détail des plats).
+- données transmises limitées au besoin logistique : points de collecte, plats (nom, photo, description,
+  quantité), destination avec repère et position, destinataire — jamais de donnée de paiement ;
+- envoi asynchrone par le worker (``process_pending``) : l'utilisateur n'attend jamais Y-Transit ;
+- panier multi-restaurants : une seule mission, un point de collecte par restaurant (``pickups``).
 Sans ``YTRANSIT_URL`` / ``YTRANSIT_API_KEY`` la livraison n'est simplement pas proposée.
 """
 import hashlib
@@ -35,7 +38,7 @@ from .common import audit, emit
 
 log = logging.getLogger("yfood.transit")
 STATUS_LABELS = {
-    "pending": "En attente de transmission", "requested": "Demande reçue par Y-Transit",
+    "pending": "Livraison en cours de traitement", "requested": "Demande reçue par Y-Transit",
     "searching_courier": "Recherche d'un livreur", "courier_assigned": "Livreur affecté",
     "courier_arriving": "Livreur en route vers l'établissement", "at_pickup": "Livreur à l'établissement",
     "picked_up": "Commande récupérée", "in_transit": "Livraison en cours", "at_destination": "Livreur à destination",
@@ -82,36 +85,51 @@ def _call(method, path, payload=None, idempotency_key=None):
 
 
 # ------------------------------------------------------------------ préparation de la mission
-def _haversine(lat1, lng1, lat2, lng2):
-    r = 6371.0
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp, dl = math.radians(lat2 - lat1), math.radians(lng2 - lng1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * r * math.asin(math.sqrt(a))
-
-
-def check_destination(est, data):
-    """Destination du client : région → département → commune (référentiel national de Y-Transit) et adresse
-    complète ; contrôlée contre les communes desservies par l'établissement. Aucune coordonnée GPS saisie."""
+def destination(data):
+    """Destination du client : nom, téléphone et **position** (géolocalisation acceptée par le client pour la
+    livraison, ou épingle). Adresse, repère et commune sont facultatifs : ils aident le livreur."""
     from ..socle import senegal
-    if not configured() or not est.delivery:
-        raise DomainError("La livraison n'est pas disponible pour cet établissement.")
-    address = (data.get("address") or "").strip()[:240]
-    found = senegal.resolve(data.get("region"), data.get("department"), data.get("commune_code"))
-    if not found:
-        raise DomainError("Choisissez la région, le département et la commune de livraison.")
-    region, department, commune_name, commune = found
-    if len(address) < 8:
-        raise DomainError("Indiquez l'adresse complète de livraison (rue ou quartier, numéro, repère).")
-    if est.delivery_communes and commune not in est.delivery_communes:
-        raise DomainError("Cette commune n'est pas desservie par l'établissement.")
+    if data.get("location_consent") in (False, "0", "false"):
+        raise DomainError("Acceptez d'être localisé pour la livraison : votre position sert au livreur et au calcul "
+                          "des frais.")
+    lat, lng = _coord(data.get("lat"), 12.0, 16.8), _coord(data.get("lng"), -17.6, -11.3)
+    if lat is None or lng is None:
+        raise DomainError("Position de livraison manquante : acceptez la localisation (« Utiliser ma position "
+                          "actuelle »), ou choisissez un lieu enregistré (Chez moi, Travail…).")
     name = (data.get("recipient_name") or "").strip()[:120]
     phone = clean_phone(data.get("recipient_phone"), required=True)
     if len(name) < 2:
-        raise DomainError("Nom du destinataire requis.")
-    return {"address": address, "commune_code": commune, "commune": commune_name, "department": department,
-            "region": region, "lat": None, "lng": None, "recipient_name": name, "recipient_phone": phone,
+        raise DomainError("Indiquez votre nom.")
+    region = department = commune_name = commune = ""
+    if data.get("commune_code"):
+        found = senegal.resolve(data.get("region"), data.get("department"), data.get("commune_code"))
+        if found:
+            region, department, commune_name, commune = found
+    return {"address": (data.get("address") or "").strip()[:240], "landmark": (data.get("landmark") or "").strip()[:200],
+            "commune_code": commune, "commune": commune_name, "department": department, "region": region,
+            "lat": lat, "lng": lng, "recipient_name": name, "recipient_phone": phone,
+            "accuracy_m": _coord(data.get("accuracy"), 0, 100000),
+            "location_consent": data.get("location_consent") in (True, "1", "true", "on"),
+            "place_label": (data.get("place_label") or "").strip()[:40],
             "instructions": (data.get("instructions") or "").strip()[:300]}
+
+
+def _coord(value, lo, hi):
+    try:
+        v = float(str(value).replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+    return v if lo <= v <= hi else None
+
+
+def check_destination(est, data):
+    """Destination pour une commande d'un seul établissement (contrôle des communes desservies)."""
+    if not est.delivery:
+        raise DomainError("La livraison n'est pas disponible pour cet établissement.")
+    dest = destination(data)
+    if est.delivery_communes and dest["commune_code"] and dest["commune_code"] not in est.delivery_communes:
+        raise DomainError("Cette commune n'est pas desservie par l'établissement.")
+    return dest
 
 
 def _pickup(est):
@@ -121,61 +139,146 @@ def _pickup(est):
 
 
 def _dropoff(dest):
+    note = " — ".join(x for x in (dest.get("landmark"), dest.get("instructions")) if x)
     return {"address": dest["address"], "commune_code": dest.get("commune_code", ""), "lat": dest.get("lat"),
             "lng": dest.get("lng"), "contact_name": dest["recipient_name"], "contact_phone": dest["recipient_phone"],
-            "instructions": dest.get("instructions", "")}
+            "landmark": dest.get("landmark", ""), "instructions": note[:300]}
 
 
 def estimate(est, dest):
-    """Frais de livraison facturés au client = estimation Y-Transit (aucun barème inventé côté Y-Food)."""
-    try:
-        data = _call("POST", "/deliveries/estimate", {"pickup": _pickup(est), "dropoff": _dropoff(dest)})
-        return {"fee": money(data["fee"]), "distance_km": data.get("distance_km"),
-                "duration_min": data.get("estimated_duration_min")}
-    except (TransitUnavailable, KeyError, TypeError):
-        raise DomainError("Le service de livraison est momentanément indisponible. Choisissez le retrait ou "
-                          "réessayez dans quelques minutes.")
-    except DomainError:
-        raise DomainError("Y-Transit ne peut pas livrer cette adresse.")
+    """Frais pour un seul point de collecte (voir ``estimate_route``)."""
+    return estimate_route([est], dest)
 
 
-def _parcel(order):
-    count = max(1, min(10, sum(1 for l in order.lines if l.status == "confirmed") // 4 + 1))
-    return {"count": count, "weight_kg": float(min(20, 1 + sum(float(l.quantity) for l in order.lines
-                                                                if l.status == "confirmed") * 0.4)),
-            "description": f"Commande alimentaire Y-Food {order.number}", "fragile": True}
+def distance_km(lat1, lng1, lat2, lng2):
+    """Distance à vol d'oiseau (formule de haversine), en km."""
+    r = 6371.0088
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
 
 
-def _payload(order, mission):
-    est = order.establishment
-    parcel = _parcel(order)
+def estimate_route(ests, dest):
+    """Frais de la tournée calculés par Y-Food : le livreur passe par chaque restaurant (du plus éloigné au plus
+    proche du client) puis chez le client. Distance = vol d'oiseau × facteur route (1,5 par défaut) ;
+    frais = forfait + prix au km + supplément par restaurant en plus, arrondi aux 50 F supérieurs."""
+    p = settings.current()["transit"]
+    missing = [e.name for e in ests if e.lat is None or e.lng is None]
+    if missing:
+        raise DomainError(f"{', '.join(missing)} : position de l'établissement non renseignée, livraison "
+                          "indisponible pour le moment.")
+    here = (dest["lat"], dest["lng"])
+    ordered = sorted(ests, key=lambda e: distance_km(e.lat, e.lng, *here), reverse=True)
+    points = [(e.lat, e.lng) for e in ordered] + [here]
+    straight = sum(distance_km(*points[i], *points[i + 1]) for i in range(len(points) - 1))
+    factor = Decimal(str(p.get("road_factor", 1.5)))
+    km = (Decimal(str(straight)) * factor).quantize(Decimal("0.1"))
+    if km > Decimal(str(p.get("max_km", 30))):
+        raise DomainError(f"Trop loin pour être livré ({km} km estimés, maximum {p.get('max_km', 30)} km).")
+    stops = len(ests)
+    raw = (Decimal(str(p.get("base_fee", 500))) + Decimal(str(p.get("per_km", 150))) * km
+           + Decimal(str(p.get("extra_stop_fee", 200))) * (stops - 1))
+    fee = money((raw / 50).to_integral_value(rounding="ROUND_CEILING") * 50)
+    minutes = int(math.ceil(float(km) / max(float(p.get("speed_kmh", 20)), 1) * 60)) + 5 * stops
+    return {"fee": fee, "distance_km": float(km), "duration_min": minutes, "stops": stops,
+            "breakdown": {"straight_km": round(straight, 2), "road_factor": float(factor), "base_fee": str(p.get("base_fee")),
+                          "per_km": str(p.get("per_km")), "extra_stops": stops - 1},
+            "routing": "vol d'oiseau × facteur route"}
+
+
+def _image_url(key):
+    base = (current_app.config.get("PUBLIC_BASE_URL") or "").rstrip("/")
+    return f"{base}/media/{key}" if key else ""
+
+
+def _goods(order):
+    """Ce que le livreur récupère : plat, photo, description, quantité (aucune donnée de paiement)."""
+    from .catalog import snapshot_of
+    out = []
+    for l in order.lines:
+        if l.status != "confirmed":
+            continue
+        pub = snapshot_of(l.item_id)
+        out.append({"name": l.name[:120], "quantity": float(l.quantity), "unit": l.unit_label[:40],
+                    "description": (pub.get("description") or "")[:300],
+                    "image_url": _image_url((pub.get("images") or [""])[0])})
+    return out
+
+
+def _parcel(orders):
+    goods = [g for o in orders for g in _goods(o)]
+    qty = sum(g["quantity"] for g in goods) or 1
+    return {"count": max(1, min(10, len(orders) + int(qty) // 4)), "weight_kg": float(min(20, 1 + qty * 0.4)),
+            "description": "Repas Y-Food : " + ", ".join(f"{g['quantity']:g} × {g['name']}" for g in goods)[:240],
+            "fragile": True, "items": goods}
+
+
+def _orders_of(mission):
+    if mission.group_id:
+        return [o for o in Session.scalars(select(Order).where(Order.group_id == mission.group_id)
+                                           .order_by(Order.created_at)) if o.status not in ("cancelled", "rejected")]
+    return [Session.get(Order, mission.order_id)]
+
+
+def _payload(lead, mission):
+    orders = _orders_of(mission)
+    parcel = _parcel(orders)
+    # Valeur des repas transportés : Y-Transit la compare au niveau du coursier (photo seule → petites livraisons).
+    parcel["declared_value"] = str(money(sum((o.subtotal or 0) for o in orders)))
     if mission.cod_amount > 0:
         parcel["cod_amount"] = str(mission.cod_amount)
-    return {"external_reference": order.number, "pickup": _pickup(est), "dropoff": _dropoff(order.delivery_address),
-            "parcel": parcel, "constraints": {"priority": "express", "notes": "Repas : à transporter à plat."},
-            "metadata": {"source": "y-food", "order_id": order.id, "establishment_id": est.id}}
+    pickups = [{**_pickup(o.establishment), "reference": o.number, "items": _goods(o)} for o in orders]
+    reference = _reference(lead)
+    return {"external_reference": reference, "pickup": pickups[0], "pickups": pickups,
+            "dropoff": _dropoff(lead.delivery_address), "parcel": parcel,
+            "constraints": {"priority": "express", "notes": "Repas : à transporter à plat."},
+            "metadata": {"source": "y-food", "order_id": lead.id, "group_id": mission.group_id or "",
+                         "orders": [o.number for o in orders]}}
+
+
+def _reference(order):
+    if order.group_id:
+        from ..models import Checkout
+        return Session.get(Checkout, order.group_id).number
+    return order.number
 
 
 # ------------------------------------------------------------------ demande de mission
 def request_for(order):
-    """Crée (une seule fois) la mission locale puis tente la transmission immédiate."""
-    mission = Session.scalar(select(TransitMission).where(TransitMission.order_id == order.id))
+    """Enregistre (une seule fois) la demande de livraison : la commande affiche « livraison en cours de
+    traitement » et le worker la transmet à Y-Transit (aucune attente côté utilisateur). Pour un panier
+    multi-restaurants, une seule mission pour tout le panier, envoyée quand tous les plats sont prêts."""
+    if order.group_id:
+        if not group_ready(order.group_id):
+            return None
+        mission = Session.scalar(select(TransitMission).where(TransitMission.group_id == order.group_id))
+    else:
+        mission = Session.scalar(select(TransitMission).where(TransitMission.order_id == order.id))
     if mission is None:
         cod = order.total if order.payment_mode == "on_delivery" and order.payment_status != "paid" else Decimal("0")
+        fee = order.delivery_fee
+        if order.group_id:
+            from ..models import Checkout
+            fee = Session.get(Checkout, order.group_id).delivery_fee
         try:
             with Session.begin_nested():
-                mission = TransitMission(order_id=order.id, establishment_id=order.establishment_id,
-                                         idempotency_key=f"yfood-{order.id}", cod_amount=money(cod),
-                                         fee=order.delivery_fee)
+                mission = TransitMission(order_id=order.id, group_id=order.group_id, establishment_id=order.establishment_id,
+                                         idempotency_key=f"yfood-{order.group_id or order.id}", cod_amount=money(cod),
+                                         fee=fee, next_attempt_at=utcnow())
                 Session.add(mission)
                 Session.flush()
         except IntegrityError:
-            mission = Session.scalar(select(TransitMission).where(TransitMission.order_id == order.id))
-        emit("delivery.requested", mission.id, order_id=order.id, number=order.number)
-    if mission.external_id:
-        return mission
-    send(mission)
+            mission = mission_of(order)
+        emit("delivery.requested", mission.id, order_id=order.id, number=_reference(order))
     return mission
+
+
+def group_ready(group_id):
+    """Toutes les commandes encore actives du panier sont prêtes (ou déjà remises à Y-Transit)."""
+    active = [o for o in Session.scalars(select(Order).where(Order.group_id == group_id))
+              if o.status not in ("cancelled", "rejected")]
+    return bool(active) and all(o.status in ("handoff_to_transit", "delivering") for o in active)
 
 
 def send(mission):
@@ -183,6 +286,7 @@ def send(mission):
     if mission.external_id or mission.status in ("failed_to_request", "cancelled"):
         return mission
     order = Session.get(Order, mission.order_id)
+    reference = _reference(order)
     mission.attempts += 1
     try:
         data = _call("POST", "/deliveries", _payload(order, mission), mission.idempotency_key)
@@ -192,8 +296,8 @@ def send(mission):
         if getattr(exc, "status", 0) == 409:
             # Référence déjà connue de Y-Transit (réponse perdue) : on la retrouve, sans recréer.
             try:
-                found = _call("GET", f"/deliveries?q={order.number}&per_page=5")
-                data = next((d for d in (found or {}).get("items", []) if d.get("external_reference") == order.number),
+                found = _call("GET", f"/deliveries?q={reference}&per_page=5")
+                data = next((d for d in (found or {}).get("items", []) if d.get("external_reference") == reference),
                             None)
             except (TransitUnavailable, DomainError):
                 data = None
@@ -202,7 +306,8 @@ def send(mission):
         else:
             mission.status, mission.last_error = "failed_to_request", str(exc)[:255]
             from . import orders
-            orders.apply_transit_status(order, "incident", "transmission refusée par Y-Transit")
+            for o in _orders_of(mission):
+                orders.apply_transit_status(o, "incident", "transmission refusée par Y-Transit")
             return mission
     _absorb(mission, data, source="request")
     mission.requested_at = mission.requested_at or utcnow()
@@ -217,7 +322,8 @@ def _retry_later(mission, order, error):
     if mission.attempts >= limit:
         mission.status = "failed_to_request"
         from . import orders
-        orders.apply_transit_status(order, "incident", "Y-Transit injoignable")
+        for o in _orders_of(mission):
+            orders.apply_transit_status(o, "incident", "Y-Transit injoignable")
     else:
         mission.next_attempt_at = utcnow() + timedelta(minutes=min(30, 2 ** mission.attempts))
     log.warning("Transmission Y-Transit %s différée : %s", mission.id, error)
@@ -260,8 +366,8 @@ def _set_status(mission, status, detail, source):
     emit("delivery.status_updated", mission.id, order_id=mission.order_id, status=status, previous=previous,
          source=source)
     from . import orders
-    order = Session.get(Order, mission.order_id)
-    orders.apply_transit_status(order, status, detail)
+    for order in _orders_of(mission):
+        orders.apply_transit_status(order, status, detail)
     return status
 
 
@@ -303,9 +409,13 @@ def handle_webhook(raw_body, header):
         return "duplicate"
     mission = Session.scalar(lock_row(select(TransitMission).where(TransitMission.external_id == external_id)))
     if mission is None and delivery.get("external_reference"):
-        order = Session.scalar(select(Order).where(Order.number == str(delivery["external_reference"])[:24]))
-        mission = Session.scalar(lock_row(select(TransitMission).where(TransitMission.order_id == order.id))) \
-            if order else None
+        from ..models import Checkout
+        ref = str(delivery["external_reference"])[:24]
+        chk = Session.scalar(select(Checkout).where(Checkout.number == ref))
+        order = None if chk else Session.scalar(select(Order).where(Order.number == ref))
+        mission = Session.scalar(lock_row(select(TransitMission).where(
+            TransitMission.group_id == chk.id if chk else TransitMission.order_id == (order.id if order else "")))) \
+            if (chk or order) else None
     if mission is None:
         ev.note = "Mission inconnue : événement conservé, sans effet."
         return "unknown_mission"
@@ -397,6 +507,30 @@ def cancel_for(order, reason):
     return mission
 
 
+def cancel_group(group_id, reason):
+    """Toutes les commandes d'un panier sont annulées : la mission groupée (si elle existe) est annulée."""
+    mission = Session.scalar(select(TransitMission).where(TransitMission.group_id == group_id))
+    if not mission or mission.status in FINAL:
+        return None
+    if mission.external_id:
+        try:
+            _call("POST", f"/deliveries/{mission.external_id}/cancel", {"reason": reason[:200]})
+        except (TransitUnavailable, DomainError) as exc:
+            log.warning("Annulation Y-Transit %s reportée : %s", mission.external_id, exc)
+            return mission
+    mission.status = "cancelled"
+    return mission
+
+
+def regroup(group_id):
+    """Une commande du panier a été retirée : si les autres sont déjà prêtes, la livraison part sans attendre."""
+    active = [o for o in Session.scalars(select(Order).where(Order.group_id == group_id))
+              if o.status not in ("cancelled", "rejected")]
+    if active and group_ready(group_id) and configured():
+        return request_for(active[0])
+    return None
+
+
 def forward_rating(order, score, comment=""):
     """Note de livraison transmise à Y-Transit : jamais imputée à l'établissement (README 1 §12)."""
     mission = mission_of(order)
@@ -410,6 +544,8 @@ def forward_rating(order, score, comment=""):
 
 
 def mission_of(order):
+    if order.group_id:
+        return Session.scalar(select(TransitMission).where(TransitMission.group_id == order.group_id))
     return Session.scalar(select(TransitMission).where(TransitMission.order_id == order.id))
 
 

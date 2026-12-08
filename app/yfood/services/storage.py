@@ -98,6 +98,23 @@ def save_upload(file_storage, folder, allowed=IMAGE_EXT, max_mb=8):
     return put_bytes(key, data)
 
 
+def delete(key):
+    """Supprime définitivement un fichier (photo refusée par la validation). Sans erreur s'il n'existe plus."""
+    key = (key or "").strip("/")
+    if not key or ".." in key.split("/"):
+        return False
+    try:
+        if _backend() == "s3":
+            _s3().delete_object(Bucket=_bucket(), Key=key)
+        else:
+            path = os.path.join(_local_root(), key)
+            if os.path.isfile(path):
+                os.remove(path)
+        return True
+    except Exception:  # stockage momentanément indisponible : la photo est déjà retirée de la fiche
+        return False
+
+
 def open_stream(key):
     data = get_bytes(key)
     return (io.BytesIO(data), mimetypes.guess_type(key)[0] or "application/octet-stream") if data is not None else (None, None)

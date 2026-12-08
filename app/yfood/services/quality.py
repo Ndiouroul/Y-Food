@@ -89,6 +89,10 @@ def toggle_favorite(user, est):
     if fav:
         Session.delete(fav)
         return False
+    from .accounts import effective_plan
+    limit = effective_plan(est).max_followers
+    if limit and followers_count(est) >= limit:  # les abonnés déjà inscrits sont toujours conservés
+        raise DomainError(f"{est.name} a atteint son nombre maximal d'abonnés.")
     try:
         with Session.begin_nested():
             Session.add(Favorite(user_id=user.id, establishment_id=est.id))
@@ -103,6 +107,16 @@ def toggle_favorite(user, est):
 def is_favorite(user, est):
     return bool(user and Session.scalar(select(Favorite.id).where(Favorite.user_id == user.id,
                                                                   Favorite.establishment_id == est.id)))
+
+
+def followed_ids(user):
+    if not user:
+        return set()
+    return set(Session.scalars(select(Favorite.establishment_id).where(Favorite.user_id == user.id)))
+
+
+def followers_count(est):
+    return Session.scalar(select(func.count()).select_from(Favorite).where(Favorite.establishment_id == est.id)) or 0
 
 
 def favorites(user):

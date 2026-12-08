@@ -149,7 +149,7 @@ def _record(est, ing, kind, quantity, actor_id, reason="", unit_cost=None, refer
     if ing.alert_threshold > 0 and ing.stock <= ing.alert_threshold and ing.stock - quantity > ing.alert_threshold:
         accounts.notify_establishment(est, ("stock.manage",), f"Stock bas : {ing.name}",
                                       f"{ing.stock.normalize()} {UNIT_LABELS[ing.unit]}",
-                                      link=f"/pro/{est.id}/stocks", dedup_key=f"low:{ing.id}:{utcnow():%Y%m%d}")
+                                      link="/pro/comptabilite", dedup_key=f"low:{ing.id}:{utcnow():%Y%m%d}")
     return mv
 
 

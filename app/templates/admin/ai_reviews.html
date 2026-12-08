@@ -1,8 +1,8 @@
 {% extends "layouts/dashboard.html" %}
 {% from "partials/macros.html" import page_head %}
 {% from "socle/ai_reviews.html" import ai_reviews_table %}
-{% block title %}Analyses IA des éléments{% endblock %}
+{% block title %}Validation des éléments{% endblock %}
 {% block main %}
-{% call page_head('Analyses IA des éléments', 'Structures, établissements, rubriques, menus… soumis à Y-GPU à chaque création ou modification') %}{% endcall %}
+{% call page_head('Validation des éléments', 'Structures, établissements, rubriques, menus… soumis à Y-GPU à chaque création ou modification') %}{% endcall %}
 {{ ai_reviews_table(rows, labels, filters, current) }}
 {% endblock %}

@@ -2,40 +2,11 @@
 {% from "partials/macros.html" import csrf, page_head, badge, stat %}
 {% block title %}{{ acc.name }}{% endblock %}
 {% block main %}
-{% call page_head(acc.name, 'Package, capacités, abonnements et services IA', url_for('pro.home')) %}{{ badge(acc.qualification_status) }}{% endcall %}
+{% call page_head(acc.name, 'Package, capacités et abonnements', url_for('pro.home')) %}{{ badge(acc.qualification_status) }}{% endcall %}
 {% if acc.qualification_note %}<div class="notice">{{ acc.qualification_note }}</div>{% endif %}
-<div class="grid g4" style="margin-top:1rem">
-  {{ stat('Package', plan.name, 'fa-box', ('jusqu\'au ' ~ (subscription.end_at | dt('%d/%m/%Y'))) if subscription else 'sans échéance') }}
-  {{ stat('Établissements', usage.establishments ~ ' / ' ~ plan.max_establishments, 'fa-store') }}
-  {{ stat('Fiches publiées', usage['items'] ~ ' / ' ~ plan.max_items, 'fa-utensils') }}
-  {{ stat('Employés · appareils', usage.staff ~ '/' ~ plan.max_staff ~ ' · ' ~ usage.devices ~ '/' ~ plan.max_devices, 'fa-people-group') }}
-</div>
-<h2 style="margin-top:1.5rem">Packages</h2>
-<div class="grid g4">{% for p in plans %}
-  <div class="card card-body {{ 'tier' }}" {% if p.code == plan.code %}style="border:2px solid var(--blue-500)"{% endif %}>
-    <h3>{{ p.name }}{% if p.provisional %} <span class="badge amber">provisoire</span>{% endif %}</h3>
-    <strong style="font-size:1.3rem">{{ p.price | fcfa }}</strong> <span class="muted small">/ {{ p.duration_days }} j</span>
-    <ul class="small" style="padding-left:1rem"><li>{{ p.max_establishments }} établissement(s)</li><li>{{ p.max_items }} fiches publiées</li><li>{{ p.max_daily_menus }} menu(s) du jour · {{ p.max_menu_entries }} plats</li><li>{{ p.max_staff }} employés · {{ p.max_devices }} appareils</li><li>{{ p.included_validations }} validations IA incluses / mois</li></ul>
-    {% if p.price > 0 and p.code != plan.code %}<form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="subscribe"><input type="hidden" name="plan_code" value="{{ p.code }}">
-      <select name="method"><option value="wave">Wave</option><option value="orange_money">Orange Money</option></select>
-      <input name="reference" placeholder="Numéro payeur (facultatif)"><button class="btn btn-sm btn-block">Souscrire</button></form>{% endif %}
-  </div>{% endfor %}</div>
-<p class="small muted">À l'expiration, les données sont conservées ; ce qui dépasse le package Découverte est masqué jusqu'au renouvellement.</p>
-{% if pending %}<div class="notice warn">Paiement en attente de vérification : {% for p in pending %}{{ p.reference }} ({{ p.amount | fcfa }}){{ ', ' if not loop.last }}{% endfor %}.</div>{% endif %}
-<div class="grid g2" style="margin-top:1rem;align-items:start">
-  <div class="card"><div class="card-head row between"><h3>Relevé IA {{ statement.period }}</h3>
-      <form method="get" class="row"><select name="periode" data-autosubmit>{% for p in periods %}<option {{ 'selected' if p == statement.period }}>{{ p }}</option>{% endfor %}</select></form></div>
-    <div class="card-body"><dl class="kv"><dt>Validations</dt><dd>{{ statement.validation.count }} ({{ statement.included }} incluse(s)) · {{ statement.validation.cost | fcfa }}</dd>
-      <dt>Génération de texte</dt><dd>{{ statement.generation.words }} mots · {{ statement.generation.cost | fcfa }}</dd>
-      <dt>Temps GPU</dt><dd>{{ '%.0f' % (statement.validation.gpu_seconds + statement.generation.gpu_seconds) }} s</dd>
-      <dt>Total</dt><dd>{{ statement.total | fcfa }} {{ badge('paid') if statement.paid }}</dd></dl>
-      {% if statement.total > 0 and not statement.paid %}<form class="row" method="post" style="margin-top:.8rem">{{ csrf() }}<input type="hidden" name="action" value="pay_statement"><input type="hidden" name="period" value="{{ statement.period }}">
-        <select name="method"><option value="wave">Wave</option><option value="orange_money">Orange Money</option></select><button class="btn btn-sm">Régler le relevé</button></form>{% endif %}</div></div>
-  <div class="card"><div class="card-head"><h3>Abonnements</h3></div><div class="table-wrap"><table class="table"><tbody>
-    {% for s in subscriptions %}<tr><td>{{ s.plan_code }}</td><td>{{ s.price | fcfa }}</td><td>{{ badge(s.status) }}</td><td class="small muted">{{ s.start_at | dt('%d/%m/%Y') }} → {{ s.end_at | dt('%d/%m/%Y') }}</td></tr>
-    {% else %}<tr><td class="muted">Aucun abonnement payant.</td></tr>{% endfor %}</tbody></table></div></div>
-</div>
-<div class="card" style="margin-top:1rem"><div class="card-head"><h3>Consommations IA récentes</h3></div><div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Service</th><th>Moteur</th><th>Mots</th><th>Coût</th><th>État</th></tr></thead><tbody>
-  {% for u in ai_usage %}<tr><td>{{ u.created_at | dt }}</td><td>{{ 'Validation' if u.kind == 'validation' else 'Génération' }}{% if u.included %} <span class="badge green">incluse</span>{% endif %}</td><td>{{ u.engine }}</td><td>{{ u.words or '' }}</td><td>{{ u.cost | fcfa }}</td><td>{{ badge('completed' if u.status == 'succeeded' else 'failed') }}</td></tr>
-  {% else %}<tr><td colspan="6" class="muted">Aucune consommation.</td></tr>{% endfor %}</tbody></table></div></div>
+<h2 style="margin-top:1.5rem">Packages par établissement</h2>
+<p class="small muted">Chaque établissement a son propre package, sa gestion et sa comptabilité : souscription dans la fiche de l'établissement.</p>
+<div class="card"><div class="table-wrap"><table class="table"><tbody>
+  {% for e in acc.establishments %}<tr><td>{{ e.name }}</td><td>{{ plans_by_code.get(e.plan_code, e.plan_code) }}</td></tr>
+  {% else %}<tr><td class="muted">Aucun établissement.</td></tr>{% endfor %}</tbody></table></div></div>
 {% endblock %}

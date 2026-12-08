@@ -28,10 +28,16 @@ DEFAULT_ACTIVITIES = [
     ("restaurant", "Restaurant traditionnel", "restauration", ALL),
     ("restaurant_specialise", "Restaurant spécialisé", "restauration", ALL),
     ("fast_food", "Fast-food et restauration rapide", "restauration", ALL),
+    ("pizzeria", "Pizzeria", "restauration", ALL),
+    ("dibiterie", "Dibiterie, grillades et brochettes", "restauration", ALL),
+    ("sandwicherie", "Chawarma, kebab et sandwicherie", "restauration", ALL),
+    ("food_truck", "Food-truck et cuisine de rue", "restauration", ALL),
     ("emporter", "Vente de plats à emporter", "restauration", ALL),
     ("traiteur", "Traiteur et événementiel", "restauration", ALL),
     ("boulangerie", "Boulangerie et pâtisserie", "restauration", ["bakery", "beverage", "prepared", "grocery"]),
     ("cafe", "Café, salon de thé et boissons", "restauration", ["beverage", "bakery", "prepared"]),
+    ("bar", "Bar, brasserie et vente de boissons", "restauration", ["beverage", "prepared", "grocery"]),
+    ("glacier", "Glacier", "restauration", ["prepared", "beverage", "bakery"]),
     ("cantine", "Cantine et restauration collective", "restauration", ALL),
     ("hotel", "Hôtel proposant une offre alimentaire", "restauration", ALL),
     ("epicerie", "Épicerie et commerce alimentaire", "commerce", ["grocery", "raw", "beverage", "bakery"]),
@@ -42,6 +48,27 @@ DEFAULT_ACTIVITIES = [
     ("grossiste", "Grossiste et fournisseur de denrées alimentaires", "fourniture", ["raw", "grocery", "beverage"]),
     ("producteur", "Producteur ou transformateur alimentaire", "production", ALL),
 ]
+# Cuisine d'origine d'un plat : recherche et découverte (« manger chinois », « un plat de chez moi »).
+CUISINES = {
+    "senegalaise": "Sénégalaise", "africaine": "Africaine", "malienne": "Malienne", "ivoirienne": "Ivoirienne",
+    "guineenne": "Guinéenne", "capverdienne": "Cap-verdienne", "marocaine": "Marocaine",
+    "libanaise": "Libanaise", "turque": "Turque", "francaise": "Française", "italienne": "Italienne",
+    "espagnole": "Espagnole", "portugaise": "Portugaise", "americaine": "Américaine", "mexicaine": "Mexicaine",
+    "bresilienne": "Brésilienne", "chinoise": "Chinoise", "taiwanaise": "Taïwanaise", "japonaise": "Japonaise",
+    "coreenne": "Coréenne", "thailandaise": "Thaïlandaise", "vietnamienne": "Vietnamienne", "indienne": "Indienne",
+    "internationale": "Internationale",
+}
+
+# Seuls les restaurants organisent leurs plats en menus ; les autres (bar, glacier, pâtisserie, café, commerce,
+# fournisseur…) publient leurs produits directement, un par un.
+MENU_ACTIVITIES = ("restaurant", "restaurant_specialise", "fast_food", "pizzeria", "dibiterie", "sandwicherie",
+                   "food_truck", "emporter", "traiteur", "cantine", "hotel")
+
+
+def uses_menus(activity_codes):
+    return any(code in MENU_ACTIVITIES for code in (activity_codes or []))
+
+
 DEFAULT_CATEGORIES = [
     ("entree", "Entrées", "prepared", ["salade", "entrée", "pastel", "nem", "soupe", "accras", "beignet"]),
     ("plat", "Plats", "prepared", ["thieb", "thiéboudienne", "yassa", "mafé", "poulet", "poisson", "riz", "viande",
@@ -77,27 +104,57 @@ DEFAULT_CATEGORIES = [
                                                               "lait caillé", "sow", "beurre", "crème"]),
 ]
 # Grille indicative à confirmer (README 1 §11) : capacités distinctes pour fiches permanentes et menus du jour.
+# Packages : le paiement se fait à la vente (commission) ; le package donne la visibilité (les plats des packages
+# supérieurs passent en premier dans les recherches et les recommandations) et le nombre de menus publiés à la fois.
+# code, nom, prix/mois, durée (j), établissements, plats publiés, menus publiés à la fois, plats par menu,
+# employés, appareils, validations incluses, menus au total
+DEFAULT_PLAN = "classique"
 DEFAULT_PLANS = [
-    ("decouverte", "Découverte", 0, 3650, 1, 15, 1, 8, 2, 1, 5),
-    ("essentiel", "Essentiel", 9900, 30, 1, 60, 2, 20, 6, 2, 30),
-    ("pro", "Pro", 24900, 30, 3, 250, 6, 40, 20, 6, 120),
-    ("reseau", "Réseau", 59900, 30, 10, 1500, 20, 80, 80, 20, 500),
+    ("classique", "Classique", 0, 3650, 1, 15, 1, 8, 2, 1, 5, 3),
+    ("extra", "Extra", 5000, 30, 1, 60, 3, 20, 6, 2, 30, 3),
+    ("superieur", "Supérieur", 10000, 30, 3, 250, 3, 40, 20, 6, 120, 3),
+    ("elite", "Élite", 15000, 30, 10, 1500, 3, 80, 80, 20, 500, 3),
 ]
+# Abonnés (clients qui suivent l'établissement) par package ; 0 = illimité.
+PLAN_FOLLOWERS = {"classique": 100, "extra": 5000, "superieur": 50000, "elite": 0, "privilege": 0}
+# Package caché « Privilège » : accordé uniquement par l'administrateur système « dashwood », jamais proposé ni
+# payé ; au-dessus de tous les autres en tout point (capacités et rang de visibilité).
+HIDDEN_PLAN = ("privilege", "Privilège", 0, 365, 100, 100000, 50, 1000, 1000, 200, 100000, 500)
+HIDDEN_POSITION = 100
+# Anciens codes (avant décembre 2026) → nouveaux
+LEGACY_PLANS = {"decouverte": "classique", "essentiel": "extra", "pro": "superieur", "reseau": "elite"}
 
 
 def ensure_defaults():
-    if not Session.scalar(select(ActivityType.id).limit(1)):
-        for i, (code, name, fam, kinds) in enumerate(DEFAULT_ACTIVITIES):
+    known = set(Session.scalars(select(ActivityType.code)))
+    for i, (code, name, fam, kinds) in enumerate(DEFAULT_ACTIVITIES):
+        if code not in known:  # nouvelles activités ajoutées aux bases existantes
             Session.add(ActivityType(code=code, name=name, family=fam, allowed_kinds=kinds, position=i))
     if not Session.scalar(select(FoodCategory.id).limit(1)):
         for i, (code, name, kind, kw) in enumerate(DEFAULT_CATEGORIES):
             Session.add(FoodCategory(code=code, name=name, kind=kind, keywords=kw, position=i))
     if not Session.scalar(select(Plan.id).limit(1)):
-        for i, (code, name, price, days, est, items, menus, entries, staff, devices, vals) in enumerate(DEFAULT_PLANS):
+        for i, (code, name, price, days, est, items, menus, entries, staff, devices, vals, total) in enumerate(DEFAULT_PLANS):
             Session.add(Plan(code=code, name=name, price=Decimal(price), duration_days=days, max_establishments=est,
                              max_items=items, max_daily_menus=menus, max_menu_entries=entries, max_staff=staff,
-                             max_devices=devices, included_validations=vals, position=i, provisional=True))
+                             max_devices=devices, included_validations=vals, max_menus=total,
+                             max_followers=PLAN_FOLLOWERS[code], position=i,
+                             provisional=False))
     Session.flush()
+    ensure_hidden_plan()
+    Session.flush()
+
+
+def ensure_hidden_plan():
+    code, name, price, days, est, items, menus, entries, staff, devices, vals, total = HIDDEN_PLAN
+    p = Session.scalar(select(Plan).where(Plan.code == code))
+    if p is None:
+        p = Plan(code=code)
+        Session.add(p)
+    p.name, p.price, p.duration_days, p.max_establishments, p.max_items = name, Decimal(price), days, est, items
+    p.max_daily_menus, p.max_menu_entries, p.max_staff, p.max_devices = menus, entries, staff, devices
+    p.included_validations, p.max_menus, p.max_followers = vals, total, PLAN_FOLLOWERS[code]
+    p.position, p.hidden, p.active, p.provisional = HIDDEN_POSITION, True, True, False
 
 
 def activities(active_only=True):
@@ -122,14 +179,17 @@ def category(code):
     return Session.scalar(select(FoodCategory).where(FoodCategory.code == (code or "")))
 
 
-def plans(active_only=True):
+def plans(active_only=True, include_hidden=False):
     q = select(Plan).order_by(Plan.position)
     if active_only:
         q = q.where(Plan.active.is_(True))
+    if not include_hidden:
+        q = q.where(Plan.hidden.is_(False))
     return Session.scalars(q).all()
 
 
 def plan(code):
+    code = LEGACY_PLANS.get(code, code)
     p = Session.scalar(select(Plan).where(Plan.code == (code or "")))
     if not p:
         raise NotFound("Package inconnu.")
@@ -200,7 +260,7 @@ def save_plan(actor, plan_id, form):
     try:
         p.price = money(form.get("price"))
         for f in ("duration_days", "max_establishments", "max_items", "max_daily_menus", "max_menu_entries",
-                  "max_staff", "max_devices", "included_validations"):
+                  "max_staff", "max_devices", "included_validations", "max_menus", "max_followers"):
             value = int(form.get(f))
             if value < 0 or value > 100000:
                 raise ValueError

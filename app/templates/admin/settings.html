@@ -2,7 +2,7 @@
 {% from "partials/macros.html" import csrf, page_head %}
 {% block title %}Paramètres{% endblock %}
 {% block main %}
-{% call page_head('Paramètres versionnés', 'Seuils de validation, délais, tarifs IA, retrait GPU minimal — chaque publication crée une version') %}{% endcall %}
+{% call page_head('Paramètres versionnés', 'Validation, délais de commande, livraison — chaque publication crée une version') %}{% endcall %}
 <div class="grid g2" style="align-items:start">
   <form class="card card-body form" method="post">{{ csrf() }}
     <textarea name="data" rows="24" class="mono" {{ 'readonly' if 'admin' not in user_roles }}>{{ current }}</textarea>

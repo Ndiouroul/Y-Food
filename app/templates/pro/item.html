@@ -23,20 +23,15 @@
       <div class="field"><label>Origine déclarée</label><input name="origin" value="{{ item.origin if item else '' }}"></div>
     </div>
     <div class="field"><label>Jours (aucun = tous)</label><div class="row">{% for d in range(7) %}<label class="opt"><input type="checkbox" name="available_days" value="{{ d }}" {{ 'checked' if item and d in item.available_days }}> {{ ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'][d] }}</label>{% endfor %}</div></div>
-    <div class="field"><label>Description</label><textarea name="description" rows="4">{{ suggestion or (item.description if item else '') }}</textarea></div>
+    <div class="field"><label>Description</label><textarea name="description" rows="4">{{ item.description if item else '' }}</textarea></div>
     <div class="field"><label>Ingrédients</label><textarea name="ingredients" rows="2">{{ item.ingredients if item else '' }}</textarea></div>
     <div class="field"><label>Allergènes</label><div class="row">{% for k, v in allergens.items() %}<label class="opt"><input type="checkbox" name="allergens" value="{{ k }}" {{ 'checked' if item and k in item.allergens }}> {{ v }}</label>{% endfor %}</div></div>
     <div class="grid g2"><div class="field"><label>Conservation</label><input name="storage_info" value="{{ item.storage_info if item else '' }}"></div><div class="field"><label>Conditionnement</label><input name="packaging" value="{{ item.packaging if item else '' }}"></div></div>
     <div class="field"><label>Photos (PNG, JPG, WebP — 6 Mo max)</label><input type="file" name="images" accept="image/*" multiple>
       {% if item and item.images %}<div class="row" style="margin-top:.5rem">{% for k in item.images %}<label class="opt"><img src="{{ k | media }}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:8px"><input type="checkbox" name="remove_images" value="{{ k }}"> retirer</label>{% endfor %}</div>{% endif %}</div>
-    <button class="btn btn-lg">Enregistrer et soumettre à validation</button>
+    <button class="btn btn-lg">Enregistrer (mise en ligne après validation)</button>
   </form>
   <div class="stack">
-    <div class="card card-body"><h3><i class="fa-solid fa-wand-magic-sparkles" style="color:var(--violet)"></i> Proposer une description</h3>
-      <p class="small muted">Génération facturée au mot ({{ price_per_word }} FCFA / mot), jamais en cas d'échec. Rien n'est inventé : origine, fraîcheur et composition restent celles que vous déclarez.</p>
-      <form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="describe"><input type="hidden" name="idem" value="{{ idem }}">
-        <input name="name" value="{{ item.name if item else '' }}" placeholder="Nom" required><input type="hidden" name="category_code" value="{{ item.category_code if item else '' }}">
-        <input name="ingredients" value="{{ item.ingredients if item else '' }}" placeholder="Ingrédients"><button class="btn btn-sm btn-outline">Générer</button></form></div>
     {% if item %}
     <div class="card card-body"><h3>Options et suppléments</h3>
       <p class="small muted">Format : Nom du groupe, choix min/max, options « Riz=0 ; Frites=500 ».</p>

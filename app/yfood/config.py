@@ -59,8 +59,8 @@ class Config:
 
         # Jeton de service (métriques internes). La gestion des GPU relève entièrement de Y-GPU.
         self.SERVICE_TOKEN = os.getenv("YFOOD_SERVICE_TOKEN", "")
-        # Serveur GPU Cons (Y-GPU, readme_cons §11) : validation IA et génération. Sans configuration ou sans
-        # instance disponible (503) : moteur local de repli.
+        # Serveur GPU Cons (Y-GPU, readme_cons §11) : seul juge des fiches (validation asynchrone) et moteur de la
+        # conversation. Aucun modèle dans Y-Food : sans Y-GPU, les fiches attendent (nouvel essai plus tard).
         self.YGPU_ENABLED = _bool("YGPU_ENABLED", False)
         self.YGPU_BASE_URL = (os.getenv("YGPU_BASE_URL") or "").rstrip("/")
         self.YGPU_API_KEY = os.getenv("YGPU_API_KEY", "")
@@ -74,6 +74,28 @@ class Config:
         self.YTRANSIT_API_KEY = os.getenv("YTRANSIT_API_KEY", "")
         self.YTRANSIT_WEBHOOK_SECRET = os.getenv("YTRANSIT_WEBHOOK_SECRET", "")
         self.YTRANSIT_TIMEOUT = float(os.getenv("YTRANSIT_TIMEOUT_SECONDS", "10") or 10)
+        # Reversements à Y-Transit (paiements centralisés) : mode et numéro du compte marchand de Y-Transit.
+        self.YTRANSIT_PAYOUT_METHOD = os.getenv("YTRANSIT_PAYOUT_METHOD", "wave")
+        self.YTRANSIT_PAYOUT_ACCOUNT = os.getenv("YTRANSIT_PAYOUT_ACCOUNT", "")
+
+        # Paiements centralisés (services/paygate.py) : simulated (essais) | paydunya.
+        self.PAYMENT_PROVIDER = (os.getenv("PAYMENT_PROVIDER") or "simulated").lower()
+        self.PAYDUNYA_MODE = os.getenv("PAYDUNYA_MODE", "test")
+        self.PAYDUNYA_MASTER_KEY = os.getenv("PAYDUNYA_MASTER_KEY", "")
+        self.PAYDUNYA_PRIVATE_KEY = os.getenv("PAYDUNYA_PRIVATE_KEY", "")
+        self.PAYDUNYA_TOKEN = os.getenv("PAYDUNYA_TOKEN", "")
+        self.PLATFORM_NAME = os.getenv("PLATFORM_NAME", "Y-Food")
+
+        # Front-end séparé (yfood-frontend, application Vue) : adresse publique et origines autorisées (CORS).
+        self.FRONTEND_BASE_URL = (os.getenv("FRONTEND_BASE_URL") or "").rstrip("/")
+        self.CORS_ORIGINS = os.getenv("CORS_ORIGINS", "")
+        self.API_TOKEN_TTL_DAYS = int(os.getenv("API_TOKEN_TTL_DAYS", "30") or 30)
+        # Connexion Google (Google Identity Services) : identifiant(s) client OAuth, séparés par des virgules
+        # (web, Android…). Le jeton d'identité est vérifié côté serveur (audience, émetteur, expiration).
+        self.GOOGLE_CLIENT_IDS = os.getenv("GOOGLE_CLIENT_IDS", "")
+        # WhatsApp (socle/whatsapp.py) : modèle utilitaire des notifications ({{1}} titre, {{2}} détail, {{3}} lien).
+        self.WHATSAPP_NOTIFY_TEMPLATE = os.getenv("WHATSAPP_NOTIFY_TEMPLATE", "notification")
+
         # Bus d'événements (Redpanda / Kafka) : relais facultatif de l'outbox.
         self.KAFKA_BROKERS = os.getenv("KAFKA_BROKERS", "")
         self.KAFKA_TOPIC = os.getenv("KAFKA_TOPIC", "yfood.events")
@@ -124,6 +146,11 @@ def check_production(config):
             problems.append(f"{name} doit contenir au moins 32 caractères")
     if config.get("YTRANSIT_URL") and not config.get("YTRANSIT_WEBHOOK_SECRET"):
         problems.append("YTRANSIT_WEBHOOK_SECRET est obligatoire lorsque Y-Transit est raccordé")
+    if config.get("PAYMENT_PROVIDER") == "simulated":
+        problems.append("PAYMENT_PROVIDER=simulated est interdit en production (paydunya)")
+    if config.get("PAYMENT_PROVIDER") == "paydunya" and not all(
+            config.get(k) for k in ("PAYDUNYA_MASTER_KEY", "PAYDUNYA_PRIVATE_KEY", "PAYDUNYA_TOKEN")):
+        problems.append("Clés PayDunya manquantes")
     if config.get("DATABASE_URL", "").startswith("sqlite"):
         problems.append("PostgreSQL est obligatoire en production")
     if problems:

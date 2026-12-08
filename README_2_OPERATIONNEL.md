@@ -28,7 +28,7 @@ Les principaux domaines sont :
 2.  Pages publiques et QR codes.
 3.  Menus du jour et catalogues permanents.
 4.  Fournisseurs et approvisionnement alimentaire.
-5.  Validation IA spécialisée.
+5.  Validation par Y-GPU (asynchrone, aucun modèle dans Y-Food).
 6.  Gestion des disponibilités.
 7.  Commandes et caisse.
 8.  Préparation en cuisine.
@@ -42,9 +42,12 @@ Les principaux domaines sont :
 
 ## 3.1 Création du compte
 
-Le professionnel fournit les informations de compte et les moyens de
-vérification requis. Il sélectionne son type d'activité et déclare les
-établissements qu'il souhaite gérer.
+Toute personne se connecte avec Google (fenêtre de choix du compte). Pour vendre, elle choisit « Devenir
+revendeur / créer une boutique » : profil complet (photo, nom, téléphone, WhatsApp, adresse, position), puis
+**structure** (logo, adresse, téléphones et emails propres, registre de commerce facultatif), puis un ou
+plusieurs **établissements**. Structure et établissements sont enregistrés inactifs et validés par Y-GPU ;
+l'établissement complet (adresse, position sur la carte, horaires, modes de réception, contact) est mis en ligne
+automatiquement dès l'acceptation.
 
 Le système conserve une identité de compte commune, mais chaque
 établissement possède ses paramètres, ses employés, ses offres et ses
@@ -112,12 +115,13 @@ Lorsqu'une fiche est créée ou modifiée :
 2.  Les images et informations nécessaires sont référencées.
 3.  Un événement de validation est publié.
 4.  Le worker de validation prépare les données.
-5.  Le service IA examine la nature alimentaire, l'image, le nom, la
-    description, la catégorie et le contexte du vendeur.
-6.  Le résultat revient avec un score, une décision et des motifs.
-7.  Le backend applique la politique de publication.
-8.  La fiche est publiée, refusée ou placée en revue humaine.
-9.  Le vendeur est notifié.
+5.  Y-GPU examine la nature alimentaire, l'image, le nom, la description, la catégorie, le contexte du
+    vendeur et le contenu interdit aux mineurs ; il répond tout de suite ou plus tard (rappel signé).
+6.  Le résultat revient avec une décision (accepté, refusé, indécis) et des motifs.
+7.  Le backend applique la décision : accepté → publié ; refusé → le créateur est avisé de ce qu'il doit
+    corriger ; indécis → l'administrateur système « dashwood » tranche.
+8.  Y-GPU injoignable : la fiche attend (essais espacés), dashwood est avisé au-delà d'un seuil.
+9.  Le vendeur est notifié (messagerie interne, email, WhatsApp).
 
 Une modification substantielle d'image, de nom, de catégorie ou de
 description peut déclencher une nouvelle validation.
@@ -311,10 +315,13 @@ Commissions ou frais de service éventuels. - Somme revenant à
 l'établissement. - Somme revenant à Y-Transit ou à un autre
 prestataire. - Montant encaissé, restant dû ou remboursé.
 
-Le modèle de paiement final doit être défini avant la mise en production
-:   paiement en ligne, paiement sur place, paiement au retrait ou
-    paiement à la livraison. Chaque mode doit être explicite et
-    compatible avec les règles financières des deux projets.
+Modèle retenu : **paiement centralisé**. Le client paie une seule fois (plats + frais de service + livraison)
+via PayDunya ; la confirmation vient uniquement de la notification serveur vérifiée (jamais d'une redirection
+du navigateur). À la remise effective, une **répartition** est enregistrée par commande et par bénéficiaire
+(restaurant : plats moins commission ; Y-Transit : livraison moins commission, une fois par panier). Le worker
+regroupe les répartitions en **reversements** périodiques (numéro Wave / Orange Money de l'établissement, compte
+de Y-Transit). Annulation ou refus d'une commande payée : remboursement automatique de sa part. Chaque
+mouvement est transmis au service comptable (livres de l'établissement et livres de la plateforme).
 
 Les événements de paiement doivent être idempotents et rapprochables
 entre Y-Food et Y-Transit.
@@ -326,7 +333,12 @@ commande pour la caisse. - Commande confirmée pour la cuisine. -
 Nouvelle tâche pour le serveur. - Commande prête pour le client. -
 Demande de livraison transmise à Y-Transit. - Livreur trouvé ou mission
 prise en charge, selon les retours autorisés. - Collecte et livraison
-confirmées. - Incident, refus ou annulation.
+confirmées. - Incident, refus ou annulation. - Personnel ajouté par un gérant, à approuver par le
+propriétaire. - Résultat de la validation d'une fiche.
+
+Les notifications importantes sont aussi envoyées sur **WhatsApp** (API officielle Meta, modèle utilitaire
+« notification » : titre, détail, lien) aux personnes qui l'ont accepté ; l'envoi est fait par le worker, jamais
+pendant la requête.
 
 Les notifications doivent être réessayables et ne doivent pas provoquer
 une deuxième commande ou une deuxième mission en cas de répétition.

@@ -7,6 +7,7 @@ README 2 §3–4).
   réapparaissent au renouvellement.
 """
 import re
+from decimal import Decimal
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -14,11 +15,11 @@ from flask import current_app
 from sqlalchemy import func, select
 
 from ..db import Session, lock_row
-from ..models import (BusinessAccount, DailyMenu, Establishment, Item, LocalDevice, StaffMember, Subscription,
+from ..models import (BusinessAccount, DailyMenu, Establishment, Item, LocalDevice, Plan, StaffMember, Subscription,
                       Workstation)
-from ..utils import Conflict, DomainError, NotFound, clean_email, clean_phone, slugify, utcnow
+from ..utils import Conflict, DomainError, NotFound, clean_phone, slugify, utcnow
 from . import access, referentials
-from .common import audit, emit, notify, notify_many
+from .common import audit, emit, next_number, notify, notify_many
 
 DAYS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
 OVERRIDES = {"none": "Selon les horaires", "closed": "Fermé", "temporarily_unavailable": "Temporairement indisponible",
@@ -47,13 +48,12 @@ def check_pro_declaration(data):
     name = (data.get("name") or "").strip()[:160]
     if len(name) < 2:
         raise DomainError("Nom commercial requis.")
-    seller_class = data.get("seller_class")
+    seller_class = data.get("seller_class") or "establishment"
     if seller_class not in referentials.SELLER_CLASSES:
         raise DomainError("Catégorie professionnelle invalide.")
     known = referentials.activity_map()
+    # Les activités se choisissent par établissement ; la structure n'en déclare plus (facultatif, anciennes pages).
     codes = [c for c in (data.get("activity_codes") or []) if c in known and known[c].active]
-    if not codes:
-        raise DomainError("Déclarez au moins une activité alimentaire autorisée.")
     if seller_class in referentials.SUPPLY_CLASSES and any(known[c].family == "restauration" for c in codes) \
             and seller_class != "producer":
         raise DomainError("Un fournisseur, grossiste ou distributeur déclare des activités de commerce ou de "
@@ -94,6 +94,92 @@ def add_account(user, form):
     return acc
 
 
+def _check_structure_emails(fields, account_id=None):
+    """Les deux adresses de la structure : différentes entre elles et pas déjà utilisées par une autre structure."""
+    mails = [fields[f] for f in ("email", "email2") if fields.get(f)]
+    if len(mails) == 2 and mails[0] == mails[1]:
+        raise DomainError("Email 2 : identique à l'email principal.")
+    for f, label in (("email", "Email"), ("email2", "Email 2")):
+        mail = fields.get(f)
+        if not mail:
+            continue
+        clash = Session.scalar(select(BusinessAccount.id).where(
+            (func.lower(BusinessAccount.email) == mail) | (func.lower(BusinessAccount.email2) == mail),
+            BusinessAccount.id != (account_id or "")))
+        if clash:
+            raise Conflict(f"{label} : l'adresse {mail} est déjà utilisée par une autre structure.")
+
+
+def _structure_fields(data):
+    from .emails import check_address
+    out = {}
+    if "address" in data:
+        out["address"] = (data.get("address") or "").strip()[:255]
+    for f in ("phone", "phone2"):
+        if f in data:
+            out[f] = clean_phone(data.get(f)) if data.get(f) else ""
+    for f, label in (("email", "Email"), ("email2", "Email 2")):
+        if f in data:
+            out[f] = check_address(data.get(f), label) if (data.get(f) or "").strip() else ""
+    if "legal_id" in data:
+        out["legal_id"] = (data.get("legal_id") or "").strip()[:60]  # registre de commerce : facultatif
+    if "ninea" in data:
+        ninea = re.sub(r"\s+", "", data.get("ninea") or "").upper()[:30]
+        if ninea and not re.fullmatch(r"[0-9A-Z]{7,30}", ninea):
+            raise DomainError("NINEA : chiffres et lettres seulement (ex. 012345678 2G3).")
+        out["ninea"] = ninea
+    if "lat" in data or "lng" in data:
+        out["lat"] = _float(data.get("lat"), "Latitude", 12.0, 16.8)
+        out["lng"] = _float(data.get("lng"), "Longitude", -17.6, -11.3)
+    for k in ("logo_key", "cover_key"):
+        if k in data:
+            out[k] = (data.get(k) or "")[:255]
+    return out
+
+
+def become_seller(user, data):
+    """« Devenir revendeur / créer une boutique » : profil complet, puis structure (logo, adresse, téléphones,
+    emails propres à la structure, registre de commerce facultatif). La structure part en validation (Y-GPU)."""
+    from . import identity
+    missing = identity.profile_issues(user)
+    if missing:
+        raise DomainError("Complétez d'abord votre profil : " + ", ".join(missing) + ".")
+    pro = check_pro_declaration({"name": data.get("name"), "seller_class": data.get("seller_class") or "establishment",
+                                 "activity_codes": data.get("activity_codes") or [], "legal_id": data.get("legal_id"),
+                                 "phone": data.get("phone")})
+    fields = _structure_fields(data)
+    _check_structure_emails(fields)
+    if not fields.get("address"):
+        raise DomainError("Adresse de la structure requise.")
+    if not (fields.get("phone") or pro["phone"]):
+        raise DomainError("Au moins un téléphone de la structure.")
+    acc = BusinessAccount(owner_user_id=user.id, name=pro["name"], seller_class=pro["seller_class"],
+                          activity_codes=pro["activity_codes"], **{**fields, "phone": fields.get("phone") or pro["phone"],
+                                                                   "legal_id": pro["legal_id"]})
+    Session.add(acc)
+    Session.flush()
+    emit("business_account.created", acc.id, account_id=acc.id, seller_class=acc.seller_class)
+    audit(user, "account.business_created", "business_account", acc.id)
+    return acc
+
+
+def update_structure(user, acc, data):
+    if acc.owner_user_id != user.id:
+        raise NotFound("Structure introuvable.")
+    if "name" in data:
+        name = (data.get("name") or "").strip()[:160]
+        if len(name) < 2:
+            raise DomainError("Nom commercial requis.")
+        acc.name = name
+    fields = _structure_fields(data)
+    merged = {"email": fields.get("email", acc.email), "email2": fields.get("email2", acc.email2)}
+    _check_structure_emails(merged, acc.id)
+    for k, v in fields.items():
+        setattr(acc, k, v)
+    audit(user, "account.structure_updated", "business_account", acc.id)
+    return acc
+
+
 def qualify(actor, account_id, decision, note):
     """Qualification alimentaire par un responsable habilité (README 2 §3.2)."""
     access.require(access.can_moderate(actor), "Réservé à la modération.")
@@ -112,7 +198,7 @@ def qualify(actor, account_id, decision, note):
             if est.status == "published":
                 est.status = "suspended"
     labels = {"qualified": "qualifié", "review": "en vérification", "rejected": "refusé", "suspended": "suspendu"}
-    notify(acc.owner_user_id, "account", f"Compte {acc.name} : {labels[decision]}", note or "", link="/pro/",
+    notify(acc.owner_user_id, "account", f"Compte {acc.name} : {labels[decision]}", note or "", link="/pro/etablissements",
            email=True)
     audit(actor, f"account.{decision}", "business_account", acc.id, {"status": before}, {"status": decision}, note)
     emit("business_account.qualification", acc.id, account_id=acc.id, status=decision)
@@ -134,7 +220,7 @@ def parse_hours(text):
             continue
         bits = [b.strip() for b in part.split("-")]
         if len(bits) != 2 or not all(TIME_RE.match(b) for b in bits) or bits[0] == bits[1]:
-            raise DomainError(f"Plage horaire invalide : « {part} » (format 08:00-14:00).")
+            raise DomainError(f"Plage horaire invalide : « {part} » (heures sur 24 h, de 00:00 à 23:59, ex. 08:00-14:00).")
         ranges.append(bits)
     if len(ranges) > 4:
         raise DomainError("Quatre plages au plus par jour.")
@@ -202,22 +288,23 @@ def _unique_slug(name, exclude_id=None):
 
 def create_establishment(user, account, form):
     access.require(account.owner_user_id == user.id, "Seul le titulaire du compte crée un établissement.")
-    plan = effective_plan(account)
-    count = Session.scalar(select(func.count()).select_from(Establishment)
-                           .where(Establishment.account_id == account.id)) or 0
-    if count >= plan.max_establishments:
-        raise DomainError(f"Votre package {plan.name} permet {plan.max_establishments} établissement(s).")
+    # Chaque établissement a son propre package (Classique au départ) : pas de limite au niveau de la structure.
     name = (form.get("name") or "").strip()[:160]
     if len(name) < 2:
         raise DomainError("Nom de l'établissement requis.")
-    codes = [c for c in form.getlist("activity_codes") if c in account.activity_codes]
+    codes = _activity_codes(form)
     if not codes:
-        raise DomainError("Choisissez au moins une activité déclarée sur le compte.")
+        raise DomainError("Choisissez le type d'établissement (restaurant, fast-food, bar, glacier…).")
     est = Establishment(account_id=account.id, name=name, slug=_unique_slug(name), activity_codes=codes,
                         order_rules=dict(RULE_DEFAULTS))
     set_location(est, form)
+    est.phone = clean_phone(form.get("phone")) if form.get("phone") else (account.phone or "")
+    if (form.get("email") or "").strip():
+        from .emails import check_address
+        est.email = check_address(form.get("email"), "Email")
     Session.add(est)
     Session.flush()
+    _sync_account_activities(account)
     from .staff import ensure_standard_posts
     ensure_standard_posts(est)
     audit(user, "establishment.created", "establishment", est.id, after={"name": name})
@@ -225,9 +312,24 @@ def create_establishment(user, account, form):
     return est
 
 
+def _activity_codes(form):
+    """Type(s) d'établissement choisis parmi toutes les activités alimentaires actives."""
+    known = referentials.activity_map()
+    return [c for c in dict.fromkeys(form.getlist("activity_codes")) if c in known and known[c].active]
+
+
+def _sync_account_activities(account):
+    """La structure récapitule les activités de ses établissements (recherche, validation, contrôles)."""
+    codes = []
+    for e in account.establishments:
+        codes += [c for c in (e.activity_codes or []) if c not in codes]
+    account.activity_codes = codes
+
+
 def set_location(est, form):
-    """Localisation obligatoire : région → département → commune (référentiel national partagé avec Y-Transit,
-    qui organise toutes les livraisons) et adresse complète. Plus de saisie de coordonnées GPS."""
+    """Localisation : région → département → commune (référentiel national partagé avec Y-Transit), adresse avec
+    repère, et position sur la carte (épingle ou « utiliser ma position ») — indispensable au calcul de la
+    distance réelle de livraison (OSRM)."""
     from ..socle import senegal
     found = senegal.resolve(form.get("region"), form.get("department"), form.get("commune_code"))
     if not found:
@@ -237,6 +339,9 @@ def set_location(est, form):
         raise DomainError("Indiquez l'adresse complète (rue ou quartier, numéro, repère).")
     est.region, est.department, _, est.commune_code = found
     est.address = address[:255]
+    if form.get("lat") not in (None, "") or form.get("lng") not in (None, ""):
+        est.lat = _float(form.get("lat"), "Latitude", 12.0, 16.8)
+        est.lng = _float(form.get("lng"), "Longitude", -17.6, -11.3)
 
 
 def _float(value, field, lo, hi):
@@ -252,26 +357,38 @@ def _float(value, field, lo, hi):
 
 
 def update_establishment(user, est, form, files=None):
+    """Seuls les champs envoyés sont modifiés : l'onglet « Informations » ne touche ni à l'adresse ni à la
+    position (onglet « Adresse et position »), et inversement."""
     access.require_perm(user, est, "establishment.manage")
     before = {"name": est.name, "address": est.address}
-    name = (form.get("name") or est.name).strip()[:160]
-    if len(name) < 2:
-        raise DomainError("Nom requis.")
-    if name != est.name:
-        est.name, est.slug = name, _unique_slug(name, est.id)
-    codes = [c for c in form.getlist("activity_codes") if c in est.account.activity_codes]
-    if codes:
+    if "name" in form:
+        name = (form.get("name") or "").strip()[:160]
+        if len(name) < 2:
+            raise DomainError("Nom requis.")
+        if name != est.name:
+            est.name, est.slug = name, _unique_slug(name, est.id)
+    codes = _activity_codes(form)
+    if codes and codes != est.activity_codes:
         est.activity_codes = codes
-    est.description = (form.get("description") or "").strip()[:4000]
-    est.specialties = (form.get("specialties") or "").strip()[:255]
-    set_location(est, form)
-    est.phone = clean_phone(form.get("phone"))
-    est.whatsapp = clean_phone(form.get("whatsapp"))
-    est.email = clean_email(form.get("email")) if form.get("email") else ""
-    est.show_phone = form.get("show_phone") in ("1", "on")
-    est.access_instructions = (form.get("access_instructions") or "").strip()[:500]
-    est.pickup_contact_name = (form.get("pickup_contact_name") or "").strip()[:120]
-    est.pickup_contact_phone = clean_phone(form.get("pickup_contact_phone"))
+        _sync_account_activities(est.account)
+    if "description" in form:
+        est.description = (form.get("description") or "").strip()[:4000]
+    if "specialties" in form:
+        est.specialties = (form.get("specialties") or "").strip()[:255]
+    if any(k in form for k in ("region", "department", "commune_code", "address")):
+        set_location(est, form)
+    for field in ("phone", "whatsapp", "pickup_contact_phone"):
+        if field in form:
+            setattr(est, field, clean_phone(form.get(field)))
+    if "email" in form:
+        from .emails import check_address
+        est.email = check_address(form.get("email"), "Email") if (form.get("email") or "").strip() else ""
+    if "show_phone" in form:
+        est.show_phone = form.get("show_phone") in ("1", "on", "true", True)
+    if "access_instructions" in form:
+        est.access_instructions = (form.get("access_instructions") or "").strip()[:500]
+    if "pickup_contact_name" in form:
+        est.pickup_contact_name = (form.get("pickup_contact_name") or "").strip()[:120]
     accent = (form.get("accent") or "").strip()
     if re.match(r"^#[0-9a-fA-F]{6}$", accent):
         est.accent = accent.lower()
@@ -282,6 +399,7 @@ def update_establishment(user, est, form, files=None):
             if f and f.filename:
                 setattr(est, attr, save_upload(f, f"establishments/{est.id}", max_mb=5))
     audit(user, "establishment.updated", "establishment", est.id, before=before, after={"name": est.name})
+    maybe_publish(est)
     return est
 
 
@@ -295,6 +413,7 @@ def update_hours(user, est, form):
     # Prise de commande vide partout = identique aux horaires d'ouverture.
     est.ordering_hours = ordering if any(ordering.values()) else {}
     audit(user, "establishment.hours_updated", "establishment", est.id)
+    maybe_publish(est)
     return est
 
 
@@ -307,9 +426,9 @@ def update_modes(user, est, form):
     if not (est.dine_in or est.pickup or est.delivery):
         raise DomainError("Activez au moins un mode de réception.")
     if est.delivery:
-        from . import transit
-        if not transit.configured():
-            raise DomainError("La livraison n'est pas encore raccordée à Y-Transit sur cette plateforme.")
+        if est.lat is None or est.lng is None:
+            raise DomainError("Pour la livraison : enregistrez d'abord la position de l'établissement (onglet "
+                              "« Adresse et position »), elle sert au calcul des frais.")
         if not est.commune_code or not est.address or not est.pickup_contact_phone:
             raise DomainError("Pour la livraison : commune, adresse complète et téléphone de remise obligatoires.")
     from ..socle import senegal
@@ -343,6 +462,7 @@ def update_modes(user, est, form):
                        "supply_terms": (form.get("supply_terms") or "").strip()[:2000],
                        "supply_min_total": str(money(form.get("supply_min_total") or 0))}
     audit(user, "establishment.modes_updated", "establishment", est.id, after={"modes": modes})
+    maybe_publish(est)
     return est
 
 
@@ -358,32 +478,61 @@ def set_override(user, est, override, note=""):
 
 
 def publication_issues(est):
+    """Ce qui manque pour mettre l'établissement en ligne. La qualification légale (registre de commerce) est
+    facultative ; la validation de Y-GPU, elle, est obligatoire."""
     issues = []
-    if est.account.qualification_status != "qualified":
-        issues.append("Le compte doit être qualifié comme acteur alimentaire par Y-Food.")
+    if est.account.validation_status == "rejected":
+        issues.append("La structure doit être corrigée (refusée à la validation).")
+    if est.validation_status != "accepted":
+        issues.append({"pending": "Validation en cours : mise en ligne automatique dès qu'elle est terminée.",
+                       "review": "En vérification par l'administrateur.",
+                       "rejected": "Refusé à la validation : corrigez les éléments signalés."}
+                      .get(est.validation_status, "Validation en attente."))
+        if est.validation_status == "rejected":
+            from .reviews import verdict
+            issues += [f"À corriger : {r}" for r in ((verdict("establishment", est.id) or {}).get("reasons") or [])]
     if not est.address:
-        issues.append("Adresse manquante.")
+        issues.append("Adresse manquante : onglet « Adresse et position ».")
+    if est.lat is None or est.lng is None:
+        issues.append("Position manquante : onglet « Adresse et position », touchez « Utiliser ma position actuelle » "
+                      "en étant sur place, dans l'établissement, puis « Enregistrer la position ».")
     if not any((est.opening_hours or {}).values()):
-        issues.append("Horaires d'ouverture manquants.")
+        issues.append("Horaires d'ouverture manquants : onglet « Horaires » (ex. 08:00-22:00).")
     if not (est.dine_in or est.pickup or est.delivery):
-        issues.append("Aucun mode de réception.")
+        issues.append("Aucun mode de réception : onglet « Réception et paiement » (sur place, à emporter ou "
+                      "livraison).")
     if not (est.phone or est.whatsapp or est.email):
-        issues.append("Aucun moyen de contact.")
+        issues.append("Aucun moyen de contact : onglet « Informations » (téléphone, WhatsApp ou e-mail).")
     return issues
 
 
-def publish(user, est, publish=True):
-    access.require_perm(user, est, "establishment.manage")
-    if publish:
-        issues = publication_issues(est)
-        if issues:
-            raise DomainError("Publication impossible : " + " ".join(issues))
-        if est.status == "suspended" and not access.can_moderate(user):
-            raise DomainError("Établissement suspendu par Y-Food : contactez le support.")
+def maybe_publish(est):
+    """Publication automatique (validé + complet + souhaité par le titulaire). Jamais pour un établissement suspendu."""
+    if est.status == "draft" and est.auto_publish and not publication_issues(est):
         est.status, est.published_at = "published", est.published_at or utcnow()
         emit("establishment.published", est.id, establishment_id=est.id)
+        notify(est.account.owner_user_id, "account", f"{est.name} est en ligne",
+               "Votre établissement est validé et visible par les clients.", link=f"/pro/etablissements/{est.id}")
+        return True
+    return False
+
+
+def publish(user, est, publish=True):
+    """Le titulaire demande la mise en ligne (immédiate si tout est prêt, sinon automatique dès que possible) ou
+    retire l'établissement."""
+    access.require_perm(user, est, "establishment.manage")
+    if publish:
+        if est.status == "suspended" and not access.can_moderate(user):
+            raise DomainError("Établissement suspendu par Y-Food : contactez le support.")
+        est.auto_publish = True
+        blocking = [i for i in publication_issues(est) if not i.startswith(("Validation", "En vérification"))]
+        if blocking:
+            raise DomainError("Publication impossible : " + " ".join(blocking))
+        if est.status == "suspended":
+            est.status = "draft"
+        maybe_publish(est)
     else:
-        est.status = "draft"
+        est.auto_publish, est.status = False, "draft" if est.status == "published" else est.status
     audit(user, "establishment.published" if publish else "establishment.unpublished", "establishment", est.id)
     return est
 
@@ -396,7 +545,7 @@ def suspend(actor, est_id, reason):
     if len((reason or "").strip()) < 5:
         raise DomainError("Motif obligatoire.")
     est.status = "suspended"
-    notify(est.account.owner_user_id, "account", f"{est.name} suspendu", reason, link=f"/pro/{est.id}/", email=True)
+    notify(est.account.owner_user_id, "account", f"{est.name} suspendu", reason, link=f"/pro/etablissements/{est.id}", email=True)
     audit(actor, "establishment.suspended", "establishment", est.id, reason=reason)
     return est
 
@@ -416,53 +565,88 @@ def search(q="", activity="", commune="", mode="", limit=60):
         query = query.where(Establishment.commune_code == commune.upper()[:20])
     if mode in MODES:
         query = query.where(getattr(Establishment, mode).is_(True))
-    rows = Session.scalars(query.order_by(Establishment.rating_avg.desc(), Establishment.name).limit(300)).all()
+    # Visibilité : package de l'établissement (Privilège, Élite, Supérieur, Extra, Classique) ; à package égal,
+    # les plus votés (étoiles), puis les mieux notés.
+    query = query.outerjoin(Plan, Plan.code == Establishment.plan_code)
+    rows = Session.scalars(query.order_by(func.coalesce(Plan.position, 0).desc(), Establishment.vote_count.desc(),
+                                          Establishment.rating_avg.desc(), Establishment.name).limit(300)).all()
     if activity:
         rows = [e for e in rows if activity in (e.activity_codes or [])]
     return rows[:limit]
 
 
+QR_NAVY, QR_ORANGE = "#021d4a", "#f97316"
+
+
 def qr_svg(url):
+    """Code QR aux couleurs Y-Food : modules bleu nuit, repères orange et un « Y » au centre.
+
+    Correction d'erreur maximale (H, 30 %) : le médaillon central (≈ 22 % du côté, ≈ 5 % de la surface)
+    masque des modules sans empêcher la lecture."""
     import io
     import segno
+    qr = segno.make(url, error="h", boost_error=False)
+    scale, border = 8, 3
     buf = io.BytesIO()
-    segno.make(url, error="m").save(buf, kind="svg", scale=8, border=2, dark="#1b1b1b")
-    return buf.getvalue()
+    qr.save(buf, kind="svg", scale=scale, border=border, xmldecl=False, svgns=True,
+            dark=QR_NAVY, light="#ffffff", finder_dark=QR_ORANGE, finder_light="#ffffff")
+    size = qr.symbol_size(scale=scale, border=border)[0]
+    svg = buf.getvalue().decode().replace(f'width="{size}" height="{size}"', f'width="{size}" height="{size}" viewBox="0 0 {size} {size}"', 1)
+    badge = round(size * 0.22)
+    x = (size - badge) / 2
+    k = badge / 100  # le « Y » est dessiné dans une boîte de 100 × 100
+    logo = (f'<g transform="translate({x:.2f} {x:.2f})">'
+            f'<rect x="{-badge * .08:.2f}" y="{-badge * .08:.2f}" width="{badge * 1.16:.2f}" height="{badge * 1.16:.2f}" '
+            f'rx="{badge * .3:.2f}" fill="#ffffff"/>'
+            f'<rect width="{badge}" height="{badge}" rx="{badge * .24:.2f}" fill="{QR_ORANGE}"/>'
+            f'<path transform="scale({k:.4f})" d="M28 24 L50 52 L72 24 M50 52 L50 80" fill="none" stroke="#ffffff" '
+            f'stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/></g>')
+    return svg.replace("</svg>", logo + "</svg>").encode()
 
 
-# ------------------------------------------------------------------ abonnements et capacités (README 1 §11)
-def active_subscription(account):
-    return Session.scalar(select(Subscription).where(Subscription.account_id == account.id,
+# ------------------------------------------------------------------ packages par établissement (README 1 §11)
+# Le package appartient à l'établissement, pas à la structure : chaque établissement souscrit, paie (charge de
+# SA comptabilité) et dispose de ses propres capacités. Le package caché « Privilège » n'est accordé que par
+# l'administrateur système « dashwood ».
+def _est(target):
+    if isinstance(target, Establishment):
+        return target
+    raise DomainError("Le package se gère par établissement.")
+
+
+def active_subscription(est):
+    return Session.scalar(select(Subscription).where(Subscription.establishment_id == _est(est).id,
                                                      Subscription.status == "active",
                                                      Subscription.end_at > utcnow())
                           .order_by(Subscription.end_at.desc()))
 
 
-def effective_plan(account):
-    sub = active_subscription(account)
-    return referentials.plan(sub.plan_code if sub else "decouverte")
+def effective_plan(est):
+    sub = active_subscription(est)
+    return referentials.plan(sub.plan_code if sub else referentials.DEFAULT_PLAN)
 
 
-def usage(account):
-    est_ids = [e.id for e in account.establishments]
+def usage(est):
+    est = _est(est)
     items = Session.scalar(select(func.count()).select_from(Item).where(
-        Item.establishment_id.in_(est_ids or [""]), Item.in_catalog.is_(True), Item.validated_version > 0,
+        Item.establishment_id == est.id, Item.validated_version > 0,
         Item.availability.notin_(("archived", "hidden")))) or 0
     staff = Session.scalar(select(func.count()).select_from(StaffMember).where(
-        StaffMember.establishment_id.in_(est_ids or [""]), StaffMember.status == "active")) or 0
+        StaffMember.establishment_id == est.id, StaffMember.status == "active")) or 0
     devices = Session.scalar(select(func.count()).select_from(LocalDevice).where(
-        LocalDevice.establishment_id.in_(est_ids or [""]), LocalDevice.status == "active")) or 0
-    return {"establishments": len(est_ids), "items": items, "staff": staff, "devices": devices}
+        LocalDevice.establishment_id == est.id, LocalDevice.status == "active")) or 0
+    menus = Session.scalar(select(func.count()).select_from(DailyMenu).where(
+        DailyMenu.establishment_id == est.id, DailyMenu.status != "archived")) or 0
+    return {"items": items, "staff": staff, "devices": devices, "menus": menus,
+            "live_menus": active_menu_count(est)}
 
 
-def check_capacity(account, what, extra=1):
-    plan = effective_plan(account)
-    limit = {"items": plan.max_items, "staff": plan.max_staff, "devices": plan.max_devices,
-             "establishments": plan.max_establishments}[what]
-    if usage(account)[what] + extra > limit:
-        labels = {"items": "fiches permanentes publiées", "staff": "employés", "devices": "appareils locaux",
-                  "establishments": "établissements"}
-        raise DomainError(f"Capacité du package {plan.name} atteinte : {limit} {labels[what]}.")
+def check_capacity(est, what, extra=1):
+    plan = effective_plan(est)
+    limit = {"items": plan.max_items, "staff": plan.max_staff, "devices": plan.max_devices}[what]
+    if usage(est)[what] + extra > limit:
+        labels = {"items": "plats publiés", "staff": "employés", "devices": "appareils locaux"}
+        raise DomainError(f"Capacité du package {plan.name} de {est.name} atteinte : {limit} {labels[what]}.")
 
 
 def active_menu_count(est):
@@ -470,97 +654,175 @@ def active_menu_count(est):
         DailyMenu.establishment_id == est.id, DailyMenu.status.in_(("published", "scheduled")))) or 0
 
 
-def enforce_capacity(account):
-    """Masque (sans rien supprimer) ce qui dépasse le package courant ; restaure ce qui rentre à nouveau."""
-    plan = effective_plan(account)
-    ests = sorted(account.establishments, key=lambda e: (e.published_at or e.created_at))
-    for i, est in enumerate(ests):
-        est.hidden_by_capacity = i >= plan.max_establishments
-    est_ids = [e.id for e in ests]
-    items = Session.scalars(select(Item).where(Item.establishment_id.in_(est_ids or [""]), Item.in_catalog.is_(True),
-                                               Item.validated_version > 0,
+def enforce_capacity(est):
+    """Masque (sans rien supprimer) ce qui dépasse le package de l'établissement ; restaure ce qui rentre."""
+    est = _est(est)
+    plan = effective_plan(est)
+    est.plan_code = plan.code
+    est.hidden_by_capacity = False
+    items = Session.scalars(select(Item).where(Item.establishment_id == est.id, Item.validated_version > 0,
                                                Item.availability.notin_(("archived", "hidden")))
                             .order_by(Item.created_at)).all()
     hidden = 0
     for i, item in enumerate(items):
         item.capacity_hidden = i >= plan.max_items
         hidden += int(item.capacity_hidden)
+    # Menus publiés au-delà du package : les plus anciens restent, les autres repassent en brouillon.
+    live = Session.scalars(select(DailyMenu).where(DailyMenu.establishment_id == est.id,
+                                                   DailyMenu.status.in_(("published", "scheduled")))
+                           .order_by(DailyMenu.created_at)).all()
+    for m in live[plan.max_daily_menus:]:
+        m.status = "draft"
+        hidden += 1
     return hidden
 
 
-def request_subscription(user, account, plan_code, method, phone_reference=""):
-    from . import payments
-    access.require(account.owner_user_id == user.id, "Seul le titulaire du compte souscrit.")
+def plan_rank(est):
+    """Rang de visibilité du package de l'établissement (0 = Classique … Privilège tout en haut)."""
+    try:
+        return referentials.plan(est.plan_code).position
+    except Exception:
+        return 0
+
+
+def request_subscription(user, est, plan_code, method=None, phone_reference=""):
+    """Souscription payée en ligne par l'établissement (PayDunya, ou simulation) ; active au paiement confirmé."""
+    from ..models import Payment
+    from . import paygate
+    est = _est(est)
+    access.require(est.account.owner_user_id == user.id, "Seul le titulaire souscrit un package.")
     plan = referentials.plan(plan_code)
-    if not plan.active or plan.price <= 0:
+    if not plan.active or plan.hidden or plan.price <= 0:
         raise DomainError("Ce package ne se souscrit pas.")
-    for old in Session.scalars(select(Subscription).where(Subscription.account_id == account.id,
+    current = active_subscription(est)
+    if current and current.granted_by_id and referentials.plan(current.plan_code).hidden:
+        raise DomainError("Cet établissement bénéficie d'un package accordé par l'administration.")
+    for old in Session.scalars(select(Subscription).where(Subscription.establishment_id == est.id,
                                                           Subscription.status == "pending_payment")):
         old.status = "cancelled"
-    sub = Subscription(account_id=account.id, plan_code=plan.code, price=plan.price)
+    sub = Subscription(account_id=est.account_id, establishment_id=est.id, plan_code=plan.code, price=plan.price)
     Session.add(sub)
     Session.flush()
-    pay = payments.create_platform_payment(user, account, "subscription", sub.id, plan.price, method, phone_reference)
+    pay = Payment(reference=next_number("PAY"), purpose="subscription", purpose_id=sub.id, account_id=est.account_id,
+                  establishment_id=est.id, payer_user_id=user.id, method="platform", provider=paygate.provider(),
+                  amount=plan.price)
+    Session.add(pay)
+    Session.flush()
+    pay.checkout_url, pay.provider_token = paygate.create_invoice(pay, f"Package {plan.name} — {est.name}")
     sub.payment_id = pay.id
-    audit(user, "subscription.requested", "subscription", sub.id, after={"plan": plan.code})
+    audit(user, "subscription.requested", "subscription", sub.id, after={"plan": plan.code, "establishment": est.id})
     return sub, pay
 
 
+def _start(est, sub, plan, days=None):
+    current = active_subscription(est)
+    start = utcnow()
+    if current and current.id != sub.id:
+        if current.plan_code == sub.plan_code:
+            start = current.end_at  # même package : prolongé
+        current.status = "replaced"
+    sub.start_at, sub.end_at, sub.status = start, start + timedelta(days=days or plan.duration_days), "active"
+    est.plan_code = plan.code
+    Session.flush()
+    enforce_capacity(est)
+
+
 def activate_subscription(sub, payment):
-    """Paiement confirmé → abonnement actif (prolonge l'abonnement en cours du même package)."""
+    """Paiement confirmé → package actif pour l'établissement ; la dépense entre dans SA comptabilité."""
     sub = Session.scalar(lock_row(select(Subscription).where(Subscription.id == sub.id)))
     if sub.status == "active":
         return sub
-    account = Session.get(BusinessAccount, sub.account_id)
+    est = Session.get(Establishment, sub.establishment_id or "")
+    if est is None:
+        raise DomainError("Abonnement sans établissement.")
     plan = referentials.plan(sub.plan_code)
-    current = active_subscription(account)
-    start = utcnow()
-    if current and current.plan_code == sub.plan_code:
-        start = current.end_at
-        current.status = "replaced"
-    elif current:
-        current.status = "replaced"
-    sub.start_at, sub.end_at, sub.status = start, start + timedelta(days=plan.duration_days), "active"
-    account.plan_code = plan.code
-    Session.flush()
-    enforce_capacity(account)
-    notify(account.owner_user_id, "billing", f"Package {plan.name} actif", f"Jusqu'au {sub.end_at:%d/%m/%Y}.",
-           link="/pro/compte")
+    _start(est, sub, plan)
+    notify(est.account.owner_user_id, "billing", f"Package {plan.name} actif pour {est.name}",
+           f"Jusqu'au {sub.end_at:%d/%m/%Y}.", link=f"/pro/etablissements/{est.id}")
+    # Livres de la plateforme (recette) et livres de l'établissement (charge) : jamais ceux de la structure.
     emit("subscription.activated", sub.id, amount=sub.price, method=payment.method, reference=payment.reference,
-         dims={"scope_id": "platform", "party_id": account.id, "item_id": sub.id, "category": "subscription"})
+         dims={"scope_id": "platform", "party_id": est.id, "item_id": sub.id, "category": "subscription"})
+    emit("subscription.charged", sub.id, amount=sub.price, method="bank", reference=payment.reference,
+         dims={"scope_id": est.id, "item_id": sub.id, "category": "subscription"})
     return sub
 
 
+def grant_plan(actor, est, plan_code, days=365, note=""):
+    """Package accordé sans paiement : réservé à l'administrateur système « dashwood » (package caché compris)."""
+    access.require(bool(getattr(actor, "is_system", False)), "Réservé à l'administrateur système.")
+    est = _est(est)
+    plan = referentials.plan(plan_code)
+    try:
+        days = int(days or plan.duration_days)
+    except (TypeError, ValueError):
+        raise DomainError("Durée invalide.")
+    if not 1 <= days <= 3650:
+        raise DomainError("Durée : 1 à 3650 jours.")
+    sub = Subscription(account_id=est.account_id, establishment_id=est.id, plan_code=plan.code, price=Decimal("0"),
+                       granted_by_id=actor.id, note=(note or "").strip()[:255])
+    Session.add(sub)
+    Session.flush()
+    current = active_subscription(est)
+    if current:
+        current.status = "replaced"
+    sub.start_at, sub.end_at, sub.status = utcnow(), utcnow() + timedelta(days=days), "active"
+    est.plan_code = plan.code
+    Session.flush()
+    enforce_capacity(est)
+    audit(actor, "subscription.granted", "establishment", est.id, after={"plan": plan.code, "days": days},
+          reason=note)
+    notify(est.account.owner_user_id, "billing", f"Package {plan.name} accordé à {est.name}",
+           f"Jusqu'au {sub.end_at:%d/%m/%Y}.", link=f"/pro/etablissements/{est.id}")
+    return sub
+
+
+def revoke_grant(actor, est, note=""):
+    """Retire un package accordé : l'établissement revient au Classique (ce qui dépasse est masqué)."""
+    access.require(bool(getattr(actor, "is_system", False)), "Réservé à l'administrateur système.")
+    est = _est(est)
+    sub = active_subscription(est)
+    if not sub or not sub.granted_by_id:
+        raise DomainError("Aucun package accordé en cours.")
+    sub.status, sub.end_at = "expired", utcnow()
+    est.plan_code = referentials.DEFAULT_PLAN
+    Session.flush()
+    enforce_capacity(est)
+    audit(actor, "subscription.revoked", "establishment", est.id, reason=note)
+    return est
+
+
 def expire_subscriptions():
-    """Expiration : notification préalable (7 jours), puis retour au package Découverte sans perte de données."""
+    """Expiration : notification préalable (7 jours), puis retour au package Classique sans perte de données."""
     now, done = utcnow(), 0
     for sub in Session.scalars(select(Subscription).where(Subscription.status == "active",
+                                                          Subscription.establishment_id.is_not(None),
                                                           Subscription.end_at <= now + timedelta(days=7))):
-        account = Session.get(BusinessAccount, sub.account_id)
+        est = Session.get(Establishment, sub.establishment_id)
+        if est is None:
+            continue
+        owner, link = est.account.owner_user_id, f"/pro/etablissements/{est.id}"
         if sub.end_at <= now:
             sub.status = "expired"
-            account.plan_code = "decouverte"
+            est.plan_code = referentials.DEFAULT_PLAN
             Session.flush()
-            hidden = enforce_capacity(account)
-            notify(account.owner_user_id, "billing", "Votre package a expiré",
-                   "Vos données sont conservées. Ce qui dépasse le package Découverte est masqué jusqu'au "
-                   f"renouvellement ({hidden} fiche(s)).", link="/pro/compte", email=True,
-                   dedup_key=f"sub-expired:{sub.id}")
+            hidden = enforce_capacity(est)
+            notify(owner, "billing", f"Package de {est.name} expiré",
+                   "Vos données sont conservées. Ce qui dépasse le package Classique est masqué ou retiré jusqu'au "
+                   f"renouvellement ({hidden} fiche(s)).", link=link, email=True, dedup_key=f"sub-expired:{sub.id}")
             done += 1
         elif not sub.reminder_sent:
             sub.reminder_sent = True
-            notify(account.owner_user_id, "billing", "Votre package expire bientôt",
-                   f"Échéance le {sub.end_at:%d/%m/%Y}.", link="/pro/compte", email=True,
-                   dedup_key=f"sub-reminder:{sub.id}")
+            notify(owner, "billing", f"Package de {est.name} : expiration proche",
+                   f"Échéance le {sub.end_at:%d/%m/%Y}.", link=link, email=True, dedup_key=f"sub-reminder:{sub.id}")
     return done
 
 
-def subscriptions(account):
-    return Session.scalars(select(Subscription).where(Subscription.account_id == account.id)
+def subscriptions(est):
+    return Session.scalars(select(Subscription).where(Subscription.establishment_id == _est(est).id)
                            .order_by(Subscription.created_at.desc()).limit(50)).all()
 
 
-def notify_establishment(est, perms, title, body="", link="", dedup_key=None):
+def notify_establishment(est, perms, title, body="", link="", dedup_key=None, whatsapp=False):
     """Notifie les personnes habilitées (titulaire + employés dont un poste porte l'une des permissions)."""
     users = {est.account.owner_user_id}
     for m in Session.scalars(select(StaffMember).where(StaffMember.establishment_id == est.id,
@@ -568,7 +830,7 @@ def notify_establishment(est, perms, title, body="", link="", dedup_key=None):
         for post in m.posts:
             if post.workstation.active and set(post.workstation.permissions) & set(perms):
                 users.add(m.user_id)
-    notify_many(users, "order", title, body, link=link, dedup_key=dedup_key)
+    notify_many(users, "order", title, body, link=link, dedup_key=dedup_key, whatsapp=whatsapp)
     return users
 
 

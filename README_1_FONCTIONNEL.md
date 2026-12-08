@@ -243,7 +243,44 @@ Les règles de partage ou de mise en relation entre professionnels
 doivent préserver l'identité du vendeur réel, les conditions
 commerciales acceptées et l'historique des échanges.
 
-# 6. Validation spécialisée par intelligence artificielle
+# 5 bis. Inscription, boutique, personnel (parcours simplifié)
+
+Le parcours doit être utilisable par toute personne qui sait se servir de WhatsApp.
+
+-   **Connexion Google pour tous** : un bouton ouvre la fenêtre de choix du compte Google ; aucun mot de passe à
+    créer. Le numéro de téléphone est demandé à la première commande ou dans le profil.
+-   **Première visite** : page d'accueil de présentation, puis ouverture directe du catalogue (plats du jour) aux
+    visites suivantes.
+-   **Devenir revendeur / créer une boutique** : la personne complète d'abord son profil (photo, nom, téléphone,
+    WhatsApp, adresse, position sur la carte, présentation), puis crée sa **structure** (logo, adresse,
+    téléphones et emails propres à la structure, registre de commerce facultatif), puis ses **établissements**
+    (restaurants), chacun avec ses menus du jour, son personnel et sa comptabilité.
+-   **Barre latérale pro** : options client (commander, se faire livrer), puis *Gestion* (Structure,
+    Établissements, Personnel, Comptabilité) et *Paramètres → Profil* ; les postes de travail (caisse, cuisine,
+    service, retrait, livraisons) apparaissent selon les permissions de chacun.
+-   **Personnel** : un tableau (rôle, nom, téléphone, restaurant, état) et un bouton « Ajouter personnel » qui
+    ouvre une fenêtre (restaurant + rôle + email). La personne reçoit un lien d'inscription et se retrouve
+    rattachée au restaurant. Ajoutée par le **propriétaire** : active tout de suite. Ajoutée par un **gérant** :
+    **inactive jusqu'à l'accord du propriétaire** (avisé dans la messagerie interne et sur WhatsApp). Une même
+    personne peut travailler dans plusieurs restaurants.
+-   **WhatsApp** : les notifications importantes (commande payée, à valider, prête, livrée, remboursement,
+    validation d'une fiche, personnel à approuver) sont doublées sur WhatsApp pour les personnes qui l'ont
+    accepté (modèles officiels Meta, envoi par le worker).
+
+# 6. Validation par Y-GPU (aucun modèle dans Y-Food)
+
+Y-Food ne contient aucun modèle, aucune inférence, aucun entraînement ni moteur de repli : tout élément créé ou
+modifié (structure, établissement, plat, menu, rubrique, ingrédient, fournisseur) est **enregistré inactif** et
+envoyé de façon asynchrone au serveur GPU Cons (**Y-GPU**, modèle vision-langage) avec ses textes et des liens
+signés vers ses photos. Y-GPU juge la cohérence image / texte, l'adéquation au site (alimentation) et le contenu
+interdit. **Règle de base : tout se vend, sauf ce qui est interdit aux mineurs** (sexe, pornographie, nudité,
+contenu indécent), ainsi que la violence et l'arnaque.
+
+-   **Accepté** : l'élément est activé et publié automatiquement (l'établissement complet passe en ligne).
+-   **Refusé** : le créateur est avisé de ce qu'il doit corriger ; une correction repart en validation.
+-   **Indécis** : l'administrateur système **dashwood** est avisé et tranche (« À trancher »).
+-   **Y-GPU indisponible** : l'élément attend (nouvel essai espacé) ; au-delà d'un nombre d'essais, dashwood est
+    avisé. Un plat sans photo est refusé sans appel à Y-GPU.
 
 La validation Y-Food doit être spécialisée dans la détection et la
 cohérence des offres alimentaires.
@@ -279,7 +316,7 @@ description contredit le nom ou la catégorie sélectionnée.
 
 ## 6.2 Limites et décision
 
-L'IA fournit une évaluation et des motifs. Elle ne doit pas inventer des
+Y-GPU fournit une évaluation et des motifs. Il ne doit pas inventer des
 caractéristiques non visibles ou non déclarées, notamment l'origine, la
 fraîcheur, la composition exacte, la conformité sanitaire ou la sécurité
 de consommation.
@@ -288,8 +325,8 @@ Les résultats peuvent être : - Accepté automatiquement selon le niveau
 de confiance et les règles définies. - Refusé avec motif explicite. -
 Mis en attente de vérification humaine.
 
-Les cas incertains doivent être transmis à un responsable habilité. Le
-vendeur doit pouvoir corriger sa fiche et la soumettre à nouveau.
+Les cas incertains sont transmis à l'administrateur système (dashwood). Le
+vendeur peut corriger sa fiche et la soumettre à nouveau.
 
 La validation d'une photographie ne constitue pas une certification
 sanitaire du produit ou de l'établissement.
@@ -456,17 +493,27 @@ d'événements. - Clôtures périodiques. - Corrections traçables sans
 effacer l'opération initiale. - Contrôles de cohérence et piste d'audit.
 
 Les montants de commande, les frais de livraison Y-Transit, les
-commissions éventuelles et les règlements doivent être distingués.
-Y-Food ne doit pas comptabiliser comme revenu de l'établissement une
+commissions et les règlements sont distingués.
+Y-Food ne comptabilise jamais comme revenu de l'établissement une
 somme qui revient à un autre acteur.
+
+**Paiements centralisés.** Le client paie une seule fois sur Y-Food (plats + frais de service + livraison) par
+l'agrégateur **PayDunya** (Wave, Orange Money, Free Money, carte). À la remise effective de chaque commande, la
+plateforme retient sa commission sur les plats (par défaut 100 F par commande) et sur la livraison (100 F par
+panier), puis **reverse** le reste au restaurant (sur son numéro Wave / Orange Money) et à Y-Transit, par
+reversements groupés périodiques. Sans numéro de reversement, la somme attend et le propriétaire est avisé.
+Commissions et périodicité sont des paramètres versionnés de la plateforme. Tant que les clés PayDunya ne sont
+pas fournies, un **mode simulation** permet les essais de bout en bout (aucun argent réel ; interdit en
+production).
 
 # 11. Abonnements et services
 
 Les règles commerciales générales de Y-Shops peuvent servir de base à
 Y-Food : - Packages de publication. - Capacités de pages/établissements
 et de fiches publiées. - Durées d'abonnement, expiration et
-notifications. - Conservation des données après expiration. - Services
-IA facturés selon leur utilisation. - Suivi des consommations GPU.
+notifications. - Conservation des données après expiration.
+La validation par Y-GPU n'est pas facturée à l'établissement (la facturation et la contribution GPU relèvent de
+GPUServeur).
 
 Toutefois, le dimensionnement des packages Y-Food doit tenir compte des
 menus, cartes, variantes et offres temporaires. Un plat du jour et une
@@ -504,13 +551,25 @@ pas être imputées automatiquement au restaurant.
 -   Les données des établissements ne sont pas supprimées à cause d'une
     simple expiration d'abonnement.
 
-# 14. Points à préciser avant stabilisation
+# 14. Décisions prises et points à préciser
 
-Les sujets suivants devront être arbitrés dans les versions détaillées
+Décisions prises :
 
-:   -   Politique de remboursement et d'annulation selon l'étape de
-        préparation. - Paiement avant préparation, à la caisse ou à la
-        livraison. - Gestion des commandes programmées et des
+-   **Annulation** : le client annule librement tant que la caisse n'a pas validé sa commande ; il est alors
+    remboursé automatiquement (part de ce restaurant ; la livraison aussi si tout le panier est annulé).
+    Après validation par la caisse, le plat est engagé.
+-   **Paiement** : en ligne, avant préparation, centralisé par la plateforme (voir §10).
+-   **Panier multi-restaurants** : un seul paiement, une commande par restaurant, **une seule livraison** ;
+    le livreur voit tous les colis et tous les points de collecte et accepte tout ou rien. Sur place et à
+    emporter : un seul restaurant par commande.
+-   **Livraison** : tarif de la grille Y-Transit (forfait + prix au km sur la tournée complète + supplément par
+    arrêt supplémentaire), affiché avant paiement ; pas de négociation au lancement (prime automatique payée
+    par la plateforme si aucun livreur n'accepte, côté Y-Transit).
+-   **Cartes** : OpenStreetMap + OSRM (auto-hébergeables), épingle sur la carte et champ « repère ».
+
+Les sujets suivants devront encore être arbitrés
+
+:   -   Gestion des commandes programmées et des
         réservations. - Gestion des tables et des additions séparées. -
         Règles exactes de stock et de recettes. - Champs alimentaires
         obligatoires selon la catégorie. - Durées de conservation et

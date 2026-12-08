@@ -1,0 +1,14 @@
+{
+  "name": "Y-Food",
+  "short_name": "Y-Food",
+  "description": "Plats du jour, commande sur place, à emporter ou livrée.",
+  "start_url": "/catalogue",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#f97316",
+  "lang": "fr",
+  "icons": [
+    { "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

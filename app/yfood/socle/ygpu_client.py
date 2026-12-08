@@ -7,7 +7,7 @@ Configuration (Flask) : YGPU_ENABLED, YGPU_BASE_URL (ex. http://ygpu:8000/api/v1
 YGPU_VALIDATION_TIMEOUT, YGPU_CONVERSATION_TIMEOUT, YGPU_USER_AGENT.
 
 Erreurs :
-- YGPUUnavailable : réseau, délai, 5xx, 429, 503 (aucune instance) → le projet utilise son moteur local de repli ;
+- YGPUUnavailable : réseau, délai, 5xx, 429, 503 (aucune instance) → le projet réessaie plus tard (aucun moteur local) ;
 - YGPURefused : 4xx → requête invalide ou non autorisée, jamais un rejet métier.
 """
 import logging

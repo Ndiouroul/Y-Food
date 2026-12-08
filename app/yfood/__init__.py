@@ -54,18 +54,62 @@ def create_app(**overrides):
     from .web.auth import bp as auth_bp
     from .web.pro import bp as pro_bp
     from .web.public import bp as public_bp
-    for blueprint in (public_bp, auth_bp, pro_bp, admin_bp, api_bp):
+    from .web.v1 import bp as v1_bp
+    for blueprint in (public_bp, auth_bp, pro_bp, admin_bp, api_bp, v1_bp):
         app.register_blueprint(blueprint)
+    csrf.exempt(v1_bp)  # front-end séparé / mobile : jeton Bearer, jamais de cookie de session
     from .services import reviews
     reviews.setup()  # tout élément créé ou modifié est soumis à Y-GPU
     csrf.exempt(api_bp)  # API : webhooks signés, jetons de service / d'appareil, jamais de cookie de session
 
     from .models import User
 
+    cors = {o.strip().rstrip("/") for o in (app.config.get("CORS_ORIGINS") or "").split(",") if o.strip()}
+
+    @app.before_request
+    def cors_preflight():
+        # Application mobile (Capacitor) et front-end servi depuis une autre origine : liste blanche CORS_ORIGINS.
+        if request.method == "OPTIONS" and request.path.startswith("/api/v1/"):
+            from flask import make_response
+            return make_response("", 204)
+        return None
+
+    @app.after_request
+    def cors_headers(response):
+        origin = request.headers.get("Origin", "")
+        if origin and origin.rstrip("/") in cors and request.path.startswith(("/api/v1/", "/media/")):
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Vary"] = "Origin"
+            response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, Idempotency-Key"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            response.headers["Access-Control-Max-Age"] = "600"
+        return response
+
+    @app.before_request
+    def legacy_pages_to_frontend():
+        """Les anciennes pages serveur que le front-end couvre renvoient vers lui (carte, onglets, nouveaux
+        parcours). Restent servies ici : activation, mot de passe, stocks, achats, approvisionnement, statistiques,
+        appareils, administration."""
+        front = (app.config.get("FRONTEND_BASE_URL") or "").rstrip("/")
+        if not front or app.config.get("TESTING") or request.method != "GET":
+            return None
+        target = legacy_target(request.path)
+        if target is None:
+            return None
+        from flask import redirect
+        return redirect(front + target, 302)
+
     @app.before_request
     def load_user():
         g.user = None
-        uid = session.get("uid")
+        g.api_session = None
+        auth = request.headers.get("Authorization", "")
+        if auth.startswith("Bearer yfu_"):
+            from .services import identity
+            g.user, g.api_session = identity.user_for_token(auth[7:].strip())
+            uid = None
+        else:
+            uid = session.get("uid")
         if uid:
             user = Session.get(User, uid)
             from .services import identity
@@ -174,3 +218,37 @@ def initialize(app):
         seed_demo()
     Session.commit()
     Session.remove()
+
+
+_BOARDS = {"caisse": "caisse", "cuisine": "cuisine", "service": "service", "retrait": "retrait",
+           "livraisons": "livraison"}
+
+
+def legacy_target(path):
+    """Page du front-end équivalente à une ancienne page serveur (None : la page serveur reste servie)."""
+    import re
+    fixed = {"/": "/", "/connexion": "/connexion", "/inscription": "/connexion?inscription=1", "/mot-de-passe/oublie": "/mot-de-passe-oublie", "/mes-commandes": "/commandes",
+             "/compte": "/parametres/profil", "/pro/": "/pro/etablissements", "/pro": "/pro/etablissements"}
+    if path in fixed:
+        return fixed[path]
+    m = re.fullmatch(r"/mot-de-passe/reinitialiser/([^/]+)", path)
+    if m:
+        return path
+    m = re.fullmatch(r"/e/([^/]+)/?", path)
+    if m:
+        return f"/r/{m.group(1)}"
+    if re.fullmatch(r"/pro/compte/[^/]+", path):
+        return "/pro/structure"
+    m = re.fullmatch(r"/pro/([^/]+)/(?:|parametres|catalogue(?:/.*)?|menus(?:/.*)?)", path)
+    if m and m.group(1) not in ("compte", "consolide"):
+        return f"/pro/etablissements/{m.group(1)}"
+    m = re.fullmatch(r"/pro/([^/]+)/equipe", path)
+    if m:
+        return "/pro/personnel"
+    m = re.fullmatch(r"/pro/([^/]+)/comptabilite", path)
+    if m:
+        return "/pro/comptabilite"
+    m = re.fullmatch(r"/pro/([^/]+)/(caisse|cuisine|service|retrait|livraisons)", path)
+    if m:
+        return f"/pro/postes/{m.group(1)}/{_BOARDS[m.group(2)]}"
+    return None

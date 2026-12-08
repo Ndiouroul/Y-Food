@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 
 from ..db import Session, lock_row
-from ..models import DailyMenu, DailyMenuEntry, Item, ItemChange, MenuSection, Option, OptionGroup, QuantityHold
+from ..models import DailyMenu, DailyMenuEntry, Establishment, Item, ItemChange, MenuSection, Option, OptionGroup, QuantityHold
 from ..utils import DomainError, NotFound, money, qty, utcnow
 from . import access, accounts, referentials
 from .common import audit, emit
@@ -24,9 +24,10 @@ AVAILABILITY = {"available": "Disponible", "limited": "Quantité limitée", "sol
 ALLERGENS = {"gluten": "Gluten", "arachide": "Arachide", "lait": "Lait", "oeuf": "Œuf", "poisson": "Poisson",
              "crustaces": "Crustacés", "mollusques": "Mollusques", "soja": "Soja", "fruits_coque": "Fruits à coque",
              "sesame": "Sésame", "moutarde": "Moutarde", "celeri": "Céleri", "sulfites": "Sulfites"}
-SUBSTANTIAL = ("name", "description", "category_code", "kind", "sale_unit", "unit_label", "images")
+SUBSTANTIAL = ("name", "description", "category_code", "kind", "sale_unit", "unit_label", "images", "ingredients",
+               "halal", "cuisine")
 PUBLIC_FIELDS = ("name", "description", "category_code", "kind", "sale_unit", "unit_label", "images", "ingredients",
-                 "allergens", "storage_info", "origin", "packaging")
+                 "allergens", "storage_info", "origin", "packaging", "halal", "cuisine")
 MENU_STATUS = {"draft": "Brouillon", "scheduled": "Programmé", "published": "Publié", "expired": "Expiré",
                "archived": "Archivé"}
 
@@ -77,7 +78,7 @@ def items(est, include_archived=False):
 def _hm(value, field):
     value = (value or "").strip()
     if value and not accounts.TIME_RE.match(value):
-        raise DomainError(f"{field} : format HH:MM.")
+        raise DomainError(f"{field} : heure sur 24 h, de 00:00 à 23:59 (ex. 18:30).")
     return value
 
 
@@ -114,13 +115,19 @@ def _volume_prices(text):
     return sorted(out, key=lambda t: Decimal(t["min_qty"]))[:10]
 
 
+def _opt_text(form, key, limit):
+    return (form.get(key) or "").strip()[:limit]
+
+
 def save_item(user, est, form, files=None, item_id=None):
+    """Plat générique de l'établissement : nom, catégorie, nature, prix, unité de vente, photos, ingrédients,
+    description et mention halal. Aucune heure ni rubrique : la disponibilité vient des menus qui le contiennent."""
     access.require_perm(user, est, "catalog.manage")
     from .storage import save_upload
     item = get_item(est, item_id) if item_id else None
-    name = (form.get("name") or "").strip()[:160]
+    name = _opt_text(form, "name", 160)
     if len(name) < 2:
-        raise DomainError("Nom de l'article requis.")
+        raise DomainError("Nom du plat requis.")
     cat = referentials.category(form.get("category_code"))
     if not cat or not cat.active:
         raise DomainError("Catégorie alimentaire invalide.")
@@ -132,43 +139,45 @@ def save_item(user, est, form, files=None, item_id=None):
     price = money(form.get("price"))
     if price <= 0 or price > Decimal("10000000"):
         raise DomainError("Prix invalide.")
-    quantity = form.get("quantity_available")
-    quantity = qty(quantity, "Quantité disponible", allow_zero=True) if quantity not in (None, "") else None
-    days = sorted({int(d) for d in form.getlist("available_days") if str(d).isdigit() and 0 <= int(d) <= 6})
-    section_id = form.get("section_id") or None
-    if section_id and section_id not in {s.id for s in sections(est)}:
-        raise DomainError("Rubrique invalide.")
-    try:
-        prep = int(form.get("prep_minutes") or 0)
-    except ValueError:
-        raise DomainError("Temps de préparation invalide.")
-    if not 0 <= prep <= 600:
-        raise DomainError("Temps de préparation : 0 à 600 minutes.")
-    min_qty = form.get("min_order_qty")
+    cuisine = form.get("cuisine") or ""
+    if cuisine and cuisine not in referentials.CUISINES:
+        raise DomainError("Cuisine inconnue.")
+    halal = str(form.get("halal", "1")).lower() not in ("0", "false", "off", "non", "no", "")
     data = {
-        "name": name, "description": (form.get("description") or "").strip()[:3000],
-        "category_code": cat.code, "kind": kind, "sale_unit": sale_unit,
-        "unit_label": (form.get("unit_label") or "").strip()[:40], "price": price,
-        "quantity_available": quantity, "available_from": _hm(form.get("available_from"), "Disponible à partir de"),
-        "available_until": _hm(form.get("available_until"), "Disponible jusqu'à"), "available_days": days,
-        "prep_minutes": prep, "ingredients": (form.get("ingredients") or "").strip()[:2000],
-        "allergens": [a for a in form.getlist("allergens") if a in ALLERGENS],
-        "storage_info": (form.get("storage_info") or "").strip()[:255],
-        "origin": (form.get("origin") or "").strip()[:120], "section_id": section_id,
-        "in_catalog": form.get("in_catalog", "1") in ("1", "on"),
-        "min_order_qty": qty(min_qty, "Quantité minimale") if min_qty not in (None, "") else None,
-        "volume_prices": _volume_prices(form.get("volume_prices")),
-        "packaging": (form.get("packaging") or "").strip()[:120],
+        "name": name, "description": _opt_text(form, "description", 3000), "category_code": cat.code,
+        "kind": kind, "sale_unit": sale_unit, "price": price, "halal": halal, "cuisine": cuisine,
+        "ingredients": _opt_text(form, "ingredients", 2000),
+        # Plus d'horaires ni de rubrique au niveau du plat (ce sont les menus qui portent l'horaire).
+        "section_id": None, "available_from": "", "available_until": "", "available_days": [],
+        # Restaurant : un plat n'est vendu qu'à travers un menu publié. Bar, glacier, pâtisserie, commerce,
+        # fournisseur : le produit est publié directement (sans menu).
+        "in_catalog": not referentials.uses_menus(est.activity_codes),
     }
-    images = list(item.images) if item else []
+    # Champs facultatifs (catalogue professionnel, anciennes pages) : modifiés seulement s'ils sont envoyés.
+    if "unit_label" in form:
+        data["unit_label"] = _opt_text(form, "unit_label", 40)
+    if "quantity_available" in form:
+        q = form.get("quantity_available")
+        data["quantity_available"] = qty(q, "Quantité disponible", allow_zero=True) if q not in (None, "") else None
+    if "min_order_qty" in form:
+        q = form.get("min_order_qty")
+        data["min_order_qty"] = qty(q, "Quantité minimale") if q not in (None, "") else None
+    if "volume_prices" in form:
+        data["volume_prices"] = _volume_prices(form.get("volume_prices"))
+    if "packaging" in form:
+        data["packaging"] = _opt_text(form, "packaging", 120)
+    # Une seule photo par plat : une nouvelle photo remplace l'ancienne (effacée du stockage, sauf si c'est
+    # celle de la version en ligne, gardée jusqu'à la validation de la nouvelle).
+    before = list(item.images) if item else []
     remove = set(form.getlist("remove_images"))
-    images = [k for k in images if k not in remove]
-    for f in (files.getlist("images") if files else []):
-        if f and f.filename:
-            images.append(save_upload(f, f"items/{est.id}", max_mb=6))
-    if len(images) > 6:
-        raise DomainError("Six photos au plus.")
+    uploads = [f for f in (files.getlist("images") if files else []) if f and f.filename]
+    if len(uploads) > 1:
+        raise DomainError("Une seule photo par plat.")
+    images = [k for k in before if k not in remove][:1]
+    if uploads:
+        images = [save_upload(uploads[0], f"items/{est.id}", max_mb=6)]
     data["images"] = images
+    _drop_images(item, [k for k in before if k not in images])
     if item is None:
         item = Item(establishment_id=est.id, **data)
         Session.add(item)
@@ -177,11 +186,11 @@ def save_item(user, est, form, files=None, item_id=None):
         audit(user, "item.created", "item", item.id, after={"name": name, "price": str(price)})
         emit("food_item.created", item.id, establishment_id=est.id, item_id=item.id)
     else:
-        substantial = any(getattr(item, f) != data[f] for f in SUBSTANTIAL)
+        substantial = any(getattr(item, f) != data[f] for f in SUBSTANTIAL if f in data)
         for field, value in data.items():
             old = getattr(item, field)
             if old != value:
-                if field in ("price", "quantity_available", "name", "category_code", "kind"):
+                if field in ("price", "quantity_available", "name", "category_code", "kind", "halal"):
                     _change(item, field, old, value, user.id)
                 setattr(item, field, value)
         if substantial:
@@ -190,13 +199,50 @@ def save_item(user, est, form, files=None, item_id=None):
         audit(user, "item.updated", "item", item.id, after={"version": item.version, "price": str(price)})
         emit("food_item.updated", item.id, establishment_id=est.id, item_id=item.id, version=item.version,
              substantial=substantial)
-    if quantity is not None and item.availability in ("available", "limited", "sold_out"):
+    quantity = item.quantity_available
+    if "quantity_available" in data and quantity is not None and item.availability in ("available", "limited", "sold_out"):
         item.availability = "sold_out" if quantity <= 0 else ("limited" if item.availability != "available"
                                                               or quantity < 20 else "available")
     if substantial or item.validation_status in ("draft", "rejected"):
         from .validation import request_validation
         request_validation(user, item)
     Session.flush()
+    return item
+
+
+def _drop_images(item, keys):
+    """Efface du stockage les photos retirées d'un plat, sauf celles de la version publiée."""
+    from . import storage
+    published = set(((item.public or {}).get("images") or []) if item else [])
+    for key in keys:
+        if key and key not in published:
+            storage.delete(key)
+
+
+def delete_item(user, est, item):
+    """Suppression d'un plat par le vendeur : retiré de la vente, de ses menus et de la liste des plats ; ses
+    photos sont effacées. La fiche reste en base (archivée) pour l'historique des commandes déjà passées."""
+    from . import storage
+    from ..models import OrderLine
+    access.require_perm(user, est, "catalog.manage")
+    item = Session.scalar(lock_row(select(Item).where(Item.id == item.id)))
+    for entry in Session.scalars(select(DailyMenuEntry).where(DailyMenuEntry.item_id == item.id)).all():
+        used = Session.scalar(select(func.count()).select_from(OrderLine).where(OrderLine.menu_entry_id == entry.id))
+        held = Session.scalar(select(func.count()).select_from(QuantityHold)
+                              .where(QuantityHold.menu_entry_id == entry.id))
+        if used or held:
+            entry.sold_out = True  # déjà commandé : la ligne reste pour l'historique, plus jamais vendue
+        else:
+            Session.delete(entry)
+    for key in set(list(item.images or []) + list((item.public or {}).get("images") or [])):
+        storage.delete(key)
+    before = item.availability
+    item.availability, item.images = "archived", []
+    if item.public:
+        item.public = {**item.public, "images": []}
+    _change(item, "availability", before, "archived", user.id)
+    audit(user, "item.deleted", "item", item.id, {"name": item.name}, {"availability": "archived"})
+    emit("food_item.deleted", item.id, establishment_id=est.id, item_id=item.id)
     return item
 
 
@@ -302,6 +348,12 @@ def public_options(item):
     return out
 
 
+def snapshot_of(item_id):
+    """Version publiée (validée) d'un plat : ce que voient les clients et les livreurs."""
+    item = Session.get(Item, item_id or "")
+    return dict(item.public or {}) if item else {}
+
+
 def snapshot(item):
     data = {f: getattr(item, f) for f in PUBLIC_FIELDS}
     data["option_ids"] = [o.id for g in item.option_groups for o in g.options]
@@ -315,7 +367,12 @@ def publish_version(item, version):
         return False
     item.validated_version = version
     item.validation_status = "accepted"
+    old = list((item.public or {}).get("images") or [])
     item.public = snapshot(item)
+    from . import storage
+    for key in old:  # l'ancienne photo en ligne, remplacée par la nouvelle validée, est effacée
+        if key not in (item.images or []):
+            storage.delete(key)
     emit("food_item.published", item.id, item_id=item.id, version=version)
     return True
 
@@ -337,18 +394,41 @@ def remaining(item, entry=None):
     return None
 
 
-def in_window(item, menu=None, when=None):
+def _in_range(hm, start, end):
+    """Plage HH:MM quotidienne ; « 18:00 → 02:00 » passe minuit ; bornes vides = toute la journée."""
+    if not start and not end:
+        return True
+    start, end = start or "00:00", end or "24:00"
+    if start <= end:
+        return start <= hm < end
+    return hm >= start or hm < end
+
+
+def menu_open(menu, when=None):
+    """Menu publié, dans ses dates éventuelles et dans sa plage horaire du jour : sinon il disparaît de la vente."""
     when = when or accounts.local_now()
-    hm, wd = when.strftime("%H:%M"), when.weekday()
-    if item.available_days and wd not in item.available_days:
+    today = when.date()
+    if menu.status != "published":
         return False
-    start = (menu.available_from if menu and menu.available_from else "") or item.available_from
-    end = (menu.available_until if menu and menu.available_until else "") or item.available_until
-    if start and hm < start:
+    if menu.start_date and today < menu.start_date:
         return False
-    if end and hm >= end:
+    if menu.end_date and today > menu.end_date:
         return False
-    return True
+    return _in_range(when.strftime("%H:%M"), menu.available_from, menu.available_until)
+
+
+def in_window(item, menu=None, when=None):
+    """Seuls les menus portent un horaire (le plat générique n'en a plus)."""
+    return menu_open(menu, when) if menu is not None else True
+
+
+def open_entry(item, when=None):
+    """Entrée d'un menu ouvert maintenant qui propose ce plat (la première, par ordre des menus)."""
+    for m in current_menus(Session.get(Establishment, item.establishment_id), when):
+        for e in m.entries:
+            if e.item_id == item.id and not e.sold_out:
+                return e
+    return None
 
 
 def is_public(item):
@@ -364,9 +444,10 @@ def orderable(item, entry=None, menu=None, when=None):
         return False, AVAILABILITY[item.availability]
     if entry is not None and entry.sold_out:
         return False, "Épuisé"
-    if not in_window(item, menu, when):
-        start = (menu.available_from if menu and menu.available_from else "") or item.available_from
-        return False, f"Disponible à partir de {start}" if start else "Hors des horaires de disponibilité"
+    if menu is not None and not menu_open(menu, when):
+        return False, f"Servi de {menu.available_from or '00:00'} à {menu.available_until or '23:59'}"
+    if entry is None and not item.in_catalog and open_entry(item, when) is None:
+        return False, "Proposé seulement dans un menu, pas en ce moment"
     left = remaining(item, entry)
     if left is not None and left <= 0:
         return False, "Épuisé"
@@ -384,7 +465,7 @@ def unit_price(item, entry=None, quantity=None):
 
 # ------------------------------------------------------------------ menus du jour
 def menus(est, include_archived=False):
-    q = select(DailyMenu).where(DailyMenu.establishment_id == est.id).order_by(DailyMenu.start_date.desc())
+    q = select(DailyMenu).where(DailyMenu.establishment_id == est.id).order_by(DailyMenu.available_from, DailyMenu.created_at)
     if not include_archived:
         q = q.where(DailyMenu.status != "archived")
     return Session.scalars(q.limit(100)).all()
@@ -404,13 +485,23 @@ def _date(value, field):
         raise DomainError(f"{field} invalide.")
 
 
+def _require_menus(est):
+    if not referentials.uses_menus(est.activity_codes):
+        raise DomainError("Les menus sont réservés aux restaurants : publiez vos produits directement.")
+
+
 def save_menu(user, est, form, menu_id=None):
+    """Menu (petit-déjeuner, déjeuner, dîner…) : un titre, une plage horaire quotidienne facultative et,
+    facultativement, une période (menu du jour, menu de fête). Sans période, le menu revient chaque jour."""
     access.require_perm(user, est, "catalog.manage")
-    title = (form.get("title") or "").strip()[:120] or "Menu du jour"
-    start = _date(form.get("start_date"), "Date de début")
-    end = _date(form.get("end_date") or form.get("start_date"), "Date de fin")
-    if end < start or (end - start).days > 31:
-        raise DomainError("Période invalide (31 jours au plus).")
+    _require_menus(est)
+    title = (form.get("title") or "").strip()[:120]
+    if len(title) < 2:
+        raise DomainError("Nom du menu requis (ex. : Petit-déjeuner, Déjeuner, Dîner).")
+    start = _date(form.get("start_date"), "Date de début") if form.get("start_date") else None
+    end = _date(form.get("end_date"), "Date de fin") if form.get("end_date") else None
+    if start and end and end < start:
+        raise DomainError("La date de fin précède la date de début.")
     publish_at = None
     if form.get("publish_at"):
         try:
@@ -418,15 +509,23 @@ def save_menu(user, est, form, menu_id=None):
         except ValueError:
             raise DomainError("Heure de publication invalide.")
         publish_at = local.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+    frm = _hm(form.get("available_from"), "Disponible de")
+    until = _hm(form.get("available_until"), "Disponible jusqu'à")
+    if frm and until and frm == until:
+        raise DomainError("Plage horaire vide : l'heure de fin doit différer de l'heure de début.")
     menu = get_menu(est, menu_id) if menu_id else None
     if menu and menu.status in ("expired", "archived"):
         raise DomainError("Ce menu est clôturé ; créez-en un nouveau.")
     if menu is None:
-        menu = DailyMenu(establishment_id=est.id, title=title, start_date=start, end_date=end, created_by_id=user.id)
+        plan = accounts.effective_plan(est)
+        count = Session.scalar(select(func.count()).select_from(DailyMenu).where(
+            DailyMenu.establishment_id == est.id, DailyMenu.status != "archived")) or 0
+        if count >= plan.max_menus:
+            raise DomainError(f"Le package {plan.name} permet {plan.max_menus} menus : supprimez-en un d'abord.")
+        menu = DailyMenu(establishment_id=est.id, title=title, created_by_id=user.id)
         Session.add(menu)
     menu.title, menu.start_date, menu.end_date, menu.publish_at = title, start, end, publish_at
-    menu.available_from = _hm(form.get("available_from"), "Début de service")
-    menu.available_until = _hm(form.get("available_until"), "Fin de service")
+    menu.available_from, menu.available_until = frm, until
     menu.note = (form.get("note") or "").strip()[:255]
     Session.flush()
     emit("menu.created", menu.id, establishment_id=est.id, menu_id=menu.id)
@@ -435,10 +534,10 @@ def save_menu(user, est, form, menu_id=None):
 
 def save_entries(user, est, menu, form):
     access.require_perm(user, est, "catalog.manage")
-    plan = accounts.effective_plan(est.account)
+    plan = accounts.effective_plan(est)
     ids = [i for i in form.getlist("item_id") if i]
     if len(ids) > plan.max_menu_entries:
-        raise DomainError(f"Votre package permet {plan.max_menu_entries} plats par menu du jour.")
+        raise DomainError(f"Votre package permet {plan.max_menu_entries} plats par menu.")
     existing = {e.item_id: e for e in menu.entries}
     keep = set()
     for pos, item_id in enumerate(ids):
@@ -482,13 +581,16 @@ def set_entry_sold_out(user, est, entry_id, sold_out=True):
 
 def publish_menu(user, est, menu, action):
     access.require_perm(user, est, "catalog.manage")
+    _require_menus(est)
     if action == "publish":
         if not menu.entries:
             raise DomainError("Ajoutez au moins un plat.")
         if menu.status not in ("published", "scheduled"):
-            plan = accounts.effective_plan(est.account)
+            plan = accounts.effective_plan(est)
             if accounts.active_menu_count(est) >= plan.max_daily_menus:
-                raise DomainError(f"Votre package permet {plan.max_daily_menus} menu(s) du jour publiés à la fois.")
+                live = [m.title for m in menus(est) if m.status in ("published", "scheduled")]
+                raise DomainError(f"Le package {plan.name} permet {plan.max_daily_menus} menu(s) en ligne à la fois : "
+                                  f"retirez d'abord « {', '.join(live)} », ou passez au package Extra.")
         menu.status = "scheduled" if menu.publish_at and menu.publish_at > utcnow() else "published"
         if menu.status == "published":
             emit("menu.published", menu.id, establishment_id=est.id, menu_id=menu.id)
@@ -517,12 +619,16 @@ def run_menu_schedule():
     return {"published": published, "expired": expired}
 
 
-def current_menus(est, when=None):
-    today = (when or accounts.local_now()).date()
-    return Session.scalars(select(DailyMenu).where(DailyMenu.establishment_id == est.id,
-                                                   DailyMenu.status == "published",
-                                                   DailyMenu.start_date <= today, DailyMenu.end_date >= today)
-                           .order_by(DailyMenu.start_date)).all()
+def current_menus(est, when=None, include_closed=False):
+    """Menus publiés aujourd'hui ; par défaut seulement ceux ouverts à cette heure (hors plage = retirés)."""
+    when = when or accounts.local_now()
+    rows = Session.scalars(select(DailyMenu).where(DailyMenu.establishment_id == est.id,
+                                                   DailyMenu.status == "published")
+                           .order_by(DailyMenu.available_from, DailyMenu.created_at)).all()
+    if include_closed:
+        today = when.date()
+        return [m for m in rows if (not m.start_date or m.start_date <= today) and (not m.end_date or m.end_date >= today)]
+    return [m for m in rows if menu_open(m, when)]
 
 
 def public_catalog(est):
@@ -545,3 +651,62 @@ def item_changes(item, limit=50):
     return Session.scalars(select(ItemChange).where(ItemChange.item_id == item.id)
                            .order_by(ItemChange.created_at.desc()).limit(limit)).all()
 
+
+
+# ------------------------------------------------------------------ fil des plats paginé (lectures limitées)
+FEED_PAGE = 20
+
+
+def feed_page(followed=(), q="", cuisine="", activity="", commune="", mode="", offset=0, limit=FEED_PAGE):
+    """Une page du fil des plats, filtrée et triée en base (jamais tout le catalogue en mémoire).
+
+    Plats publiés d'établissements en ligne, présents dans un menu publié en cours de validité ou à la carte.
+    Ordre : établissements suivis, package (Privilège, Élite, …), votes, puis l'établissement et la position du plat.
+    Renvoie (liste de (plat, établissement), il_en_reste)."""
+    from sqlalchemy import String, case, cast, exists, false, literal, or_
+    from ..models import Plan
+    today = accounts.local_now().date()
+    in_menu = exists().where(
+        DailyMenuEntry.item_id == Item.id, DailyMenu.id == DailyMenuEntry.menu_id, DailyMenu.status == "published",
+        or_(DailyMenu.start_date.is_(None), DailyMenu.start_date <= today),
+        or_(DailyMenu.end_date.is_(None), DailyMenu.end_date >= today))
+    stmt = (select(Item, Establishment).join(Establishment, Establishment.id == Item.establishment_id)
+            .outerjoin(Plan, Plan.code == Establishment.plan_code)
+            .where(Establishment.status == "published", Establishment.hidden_by_capacity.is_(False),
+                   Item.validated_version > 0, Item.availability.notin_(("hidden", "archived")),
+                   Item.capacity_hidden.is_(False), or_(Item.in_catalog.is_(True), in_menu)))
+    if cuisine:
+        stmt = stmt.where(Item.cuisine == cuisine[:20])
+    if commune:
+        stmt = stmt.where(Establishment.commune_code == commune.upper()[:20])
+    if mode in accounts.MODES:
+        stmt = stmt.where(getattr(Establishment, mode).is_(True))
+    if activity:
+        stmt = stmt.where(cast(Establishment.activity_codes, String).like(f'%"{activity[:40]}"%'))
+    q = (q or "").strip().lower()[:60]
+    if q:
+        like = f"%{q}%"
+        codes = [c for c, label in referentials.CUISINES.items() if q in label.lower()]
+        stmt = stmt.where(or_(func.lower(Item.name).like(like), func.lower(Item.description).like(like),
+                              func.lower(Item.ingredients).like(like), func.lower(Establishment.name).like(like),
+                              Item.cuisine.in_(codes) if codes else false()))
+    followed = list(followed or ())
+    is_followed = case((Establishment.id.in_(followed), 1), else_=0) if followed else literal(0)
+    stmt = stmt.order_by(is_followed.desc(), func.coalesce(Plan.position, 0).desc(), Establishment.vote_count.desc(),
+                         Establishment.name, Establishment.id, Item.position, Item.name, Item.id)
+    rows = Session.execute(stmt.offset(max(0, int(offset))).limit(limit + 1)).all()
+    return [(r[0], r[1]) for r in rows[:limit]], len(rows) > limit
+
+
+def best_entry(item, est):
+    """(entrée, menu) à afficher pour un plat du fil : un menu ouvert en priorité, sinon le premier du jour."""
+    best = None
+    for m in current_menus(est, include_closed=True):
+        for e in m.entries:
+            if e.item_id != item.id:
+                continue
+            ok, _why = orderable(item, e, m)
+            if ok:
+                return e, m
+            best = best or (e, m)
+    return best or (None, None)

@@ -2,7 +2,7 @@
 {% from "partials/macros.html" import csrf, page_head, badge %}
 {% block title %}{{ menu.title }}{% endblock %}
 {% block main %}
-{% call page_head(menu.title, menu.start_date.strftime('%d/%m/%Y') ~ ' → ' ~ menu.end_date.strftime('%d/%m/%Y'), url_for('pro.menus', est_id=est.id)) %}{{ badge(menu.status) }}
+{% call page_head(menu.title, ((menu.start_date.strftime('%d/%m/%Y') if menu.start_date else 'Chaque jour') ~ (' → ' ~ menu.end_date.strftime('%d/%m/%Y') if menu.end_date else '') ~ (' · ' ~ (menu.available_from or '00:00') ~ '–' ~ (menu.available_until or '24:00') if menu.available_from or menu.available_until else '')), url_for('pro.menus', est_id=est.id)) %}{{ badge(menu.status) }}
   {% if 'catalog.manage' in perms %}<form method="post">{{ csrf() }}{% if menu.status in ('draft',) %}<button class="btn btn-sm" name="action" value="publish">Publier</button>{% elif menu.status in ('published', 'scheduled') %}<button class="btn btn-sm btn-outline" name="action" value="unpublish">Dépublier</button>{% endif %}{% if menu.status not in ('archived',) %} <button class="btn btn-sm btn-ghost" name="action" value="archive" data-confirm="Archiver ce menu ?">Archiver</button>{% endif %}</form>{% endif %}{% endcall %}
 <div class="grid g2" style="align-items:start">
   {% if 'catalog.manage' in perms %}

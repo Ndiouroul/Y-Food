@@ -65,8 +65,8 @@ def test_expired_activation_link_can_be_resent(client, app, monkeypatch):
     from yfood.services import identity
     from yfood.utils import utcnow
     sent = []
-    monkeypatch.setattr("yfood.services.identity.mailer.send_email",
-                        lambda to, subject, tpl, **ctx: sent.append((to, ctx.get("link"))))
+    monkeypatch.setattr("yfood.services.identity.mailer.deliver",
+                        lambda to, subject, tpl, **ctx: (sent.append((to, ctx.get("link"))), (True, ""))[1])
     u = User(email="lent@test.local", first_name="Lent", last_name="Test", state="pending_activation")
     Session.add(u)
     Session.flush()
@@ -94,8 +94,8 @@ def test_signup_pseudo_email_then_completion_then_structures(client, app, monkey
     from yfood.db import Session
     from yfood.models import BusinessAccount, User
     sent = []
-    monkeypatch.setattr("yfood.services.identity.mailer.send_email",
-                        lambda to, subject, tpl, **ctx: sent.append((to, ctx.get("link"))))
+    monkeypatch.setattr("yfood.services.identity.mailer.deliver",
+                        lambda to, subject, tpl, **ctx: (sent.append((to, ctx.get("link"))), (True, ""))[1])
     page = client.get("/inscription").get_data(as_text=True)
     assert 'name="pseudo"' in page and 'name="first_name"' not in page
     r = client.post("/inscription", data={"pseudo": "awa_d", "email": "awa@test.local", "pro": "1"})
@@ -124,3 +124,18 @@ def test_signup_pseudo_email_then_completion_then_structures(client, app, monkey
 def func_count():
     from sqlalchemy import func
     return func.count()
+
+
+def test_legacy_pages_point_to_frontend():
+    from yfood import legacy_target
+    assert legacy_target("/") == "/" and legacy_target("/inscription") == "/connexion?inscription=1"
+    assert legacy_target("/pro/") == "/pro/etablissements"
+    assert legacy_target("/pro/est_1/") == "/pro/etablissements/est_1"
+    assert legacy_target("/pro/est_1/parametres") == "/pro/etablissements/est_1"
+    assert legacy_target("/pro/est_1/caisse") == "/pro/postes/est_1/caisse"
+    assert legacy_target("/e/chez-awa") == "/r/chez-awa"
+    assert legacy_target("/mot-de-passe/oublie") == "/mot-de-passe-oublie"
+    assert legacy_target("/mot-de-passe/reinitialiser/abc") == "/mot-de-passe/reinitialiser/abc"
+    for kept in ("/activation/abc", "/pro/est_1/stocks", "/pro/est_1/achats", "/media/x.png", "/api/v1/me",
+                 "/admin/"):
+        assert legacy_target(kept) is None

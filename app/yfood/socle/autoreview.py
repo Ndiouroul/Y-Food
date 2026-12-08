@@ -4,12 +4,15 @@ produits, profils, contenus…), commune à tous les projets Cons.
 Principe :
 - le projet déclare ses entités (``register``) : champs textuels utiles, champs image, propriétaire, libellé ;
 - à chaque ``flush``, toute création ou modification d'un champ déclaré ouvre (ou relance) une revue ``ai_reviews`` ;
-- le worker (``process``) envoie l'élément à Y-GPU (modèle de validation multimodal Qwen3.5-4B + mmproj) avec le
-  contexte du site, suit l'analyse, puis avise le propriétaire et la modération si l'élément est refusé ou douteux.
+- le worker (``process``) envoie l'élément à Y-GPU avec le contexte du site, suit l'analyse (ou reçoit le rappel
+  signé : ``on_callback``), puis applique le verdict :
+  - ``accepted``        → ``on_decision`` du projet (ex. activer et publier l'élément) ;
+  - ``rejected``        → ``on_decision`` (l'élément reste inactif) et le créateur est avisé des points à corriger ;
+  - ``review_required`` → Y-GPU n'a pas su trancher : les destinataires ``escalate()`` (administrateur système
+    « dashwood ») sont avisés et décident ; le créateur est informé que l'élément est en vérification.
 
-Contrôles demandés au modèle (consignes côté Y-GPU) : l'élément relève-t-il du site (ex. pas de véhicule sur Y-Food) ?
-la photo correspond-elle grossièrement à la description (un plat n'est pas décrit comme un véhicule) ? Aucune analyse
-fine (marque, modèle, ingrédients…) n'est demandée. La décision reste au projet : la revue est une proposition.
+Aucun modèle, aucune consigne ni aucun moteur de repli dans le projet : le jugement (cohérence image / texte / site,
+contenu interdit) appartient entièrement à Y-GPU. Y-GPU injoignable : nouvel essai plus tard, jamais abandonné.
 """
 import hashlib
 import json
@@ -23,7 +26,7 @@ from . import ai_review
 
 log = logging.getLogger("cons.autoreview")
 REGISTRY = {}          # classe → réglages
-CONFIG = {"prefix": "cons", "site": "", "notify": None, "moderators": None, "link": None}
+CONFIG = {"prefix": "cons", "site": "", "notify": None, "moderators": None, "link": None, "escalate": None}
 STATUS_LABELS = {"queued": "En attente d'envoi", "pending": "Analyse en cours", "accepted": "Validé par l'IA",
                  "review_required": "À vérifier", "rejected": "Refusé par l'IA", "disabled": "IA non configurée",
                  "failed": "Analyse impossible",
@@ -61,17 +64,21 @@ def make_model(Base):
     return AIReview
 
 
-def configure(prefix, site, notify=None, moderators=None, link=None):
+def configure(prefix, site, notify=None, moderators=None, link=None, escalate=None):
     """prefix : préfixe des identifiants de requête ; site : description du site (contexte de validation) ;
-    notify(user_id, title, body, link) ; moderators() → [user_id] ; link(entity_type, obj) → URL interne."""
-    CONFIG.update(prefix=prefix, site=site, notify=notify, moderators=moderators, link=link)
+    notify(user_id, title, body, link) ; link(entity_type, obj) → URL ; escalate() → [user_id] avisés quand Y-GPU
+    ne sait pas trancher (administrateur système). ``moderators`` : ancien nom de ``escalate``, encore accepté."""
+    CONFIG.update(prefix=prefix, site=site, notify=notify, moderators=moderators, link=link,
+                  escalate=escalate or moderators)
 
 
-def register(cls, entity_type, label, fields, images=(), owner=None, title=None, category=None):
+def register(cls, entity_type, label, fields, images=(), owner=None, title=None, category=None, on_decision=None):
     """fields : {attribut: libellé} des textes examinés ; images : attributs contenant une clé ou une liste de clés
-    de fichiers ; owner(obj) → user_id à aviser ; title(obj) → nom affiché ; category(obj) → catégorie déclarée."""
+    de fichiers ; owner(obj) → user_id à aviser ; title(obj) → nom affiché ; category(obj) → catégorie déclarée ;
+    on_decision(obj, status, result) : appliqué par le projet au verdict (status : accepted | rejected |
+    review_required), par exemple activer l'élément accepté."""
     REGISTRY[cls] = {"type": entity_type, "label": label, "fields": dict(fields), "images": tuple(images),
-                     "owner": owner, "title": title, "category": category}
+                     "owner": owner, "title": title, "category": category, "on_decision": on_decision}
 
 
 # ------------------------------------------------------------------ détection des créations / modifications
@@ -193,31 +200,34 @@ def _decision(result):
     return status if status in ("accepted", "review_required", "rejected") else "review_required"
 
 
+def _call(fn, *args):
+    try:
+        return fn(*args) if fn else None
+    except Exception:  # noqa: BLE001 — un rappel du projet ne bloque jamais la file des revues
+        log.exception("autoreview : rappel du projet en échec")
+        return None
+
+
 def _alert(row, obj, spec, status, result):
-    notify, mods = CONFIG.get("notify"), CONFIG.get("moderators")
+    """Refus → créateur (points à corriger) ; indéterminé → administrateur système, créateur informé."""
+    notify = CONFIG.get("notify")
     if not notify or status == "accepted":
         return
     name = _title(obj, spec) or spec["label"]
     issues = "; ".join((result or {}).get("detected_issues") or [])[:400] or (result or {}).get("summary") or ""
-    title = (f"{spec['label'].capitalize()} « {name} » refusé par l'IA" if status == "rejected"
-             else f"{spec['label'].capitalize()} « {name} » à vérifier")
-    body = issues or "L'élément ne semble pas correspondre au site ou sa photo ne correspond pas à sa description."
-    link = ""
-    if CONFIG.get("link"):
-        try:
-            link = CONFIG["link"](spec["type"], obj) or ""
-        except Exception:  # noqa: BLE001
-            link = ""
-    targets = set()
-    if spec["owner"]:
-        try:
-            targets.add(spec["owner"](obj))
-        except Exception:  # noqa: BLE001
-            pass
-    if mods:
-        targets |= set(mods() or [])
-    for uid in filter(None, targets):
-        notify(uid, title, body, link)
+    link = _call(CONFIG.get("link"), spec["type"], obj) or ""
+    owner = _call(spec["owner"], obj) if spec["owner"] else None
+    if status == "rejected":
+        body = issues or "L'élément ne semble pas correspondre au site ou sa photo ne correspond pas à sa description."
+        if owner:
+            notify(owner, f"{spec['label'].capitalize()} « {name} » à corriger", "À corriger : " + body, link)
+        return
+    for uid in filter(None, set(_call(CONFIG.get("escalate")) or [])):
+        notify(uid, f"{spec['label'].capitalize()} « {name} » : à trancher",
+               "Y-GPU n'arrive pas à déterminer si l'élément est cohérent (photo, texte, site). " + issues, link)
+    if owner:
+        notify(owner, f"{spec['label'].capitalize()} « {name} » en vérification",
+               "Un responsable examine votre élément.", link)
 
 
 def process(Session, limit=10):
@@ -247,6 +257,7 @@ def process(Session, limit=10):
             row.result = review.get("result") or {}
             row.status = _decision(row.result)
             row.next_attempt_at = None
+            _call(spec.get("on_decision"), obj, row.status, row.result)
             _alert(row, obj, spec, row.status, row.result)
         elif state == "pending":
             row.status, row.next_attempt_at = "pending", now + timedelta(seconds=15)
@@ -257,6 +268,42 @@ def process(Session, limit=10):
             row.next_attempt_at = now + timedelta(seconds=min(1800, 30 * 2 ** min(row.attempts, 6)))
         done += 1
     return done
+
+
+def on_callback(Session, request_id):
+    """Rappel signé de Y-GPU : la revue concernée est relue au prochain cycle. Vrai si elle est connue."""
+    if "model" not in _MODEL or not request_id.startswith(CONFIG["prefix"] + "-") or "-r" not in request_id:
+        return False
+    head, _, rev = request_id[len(CONFIG["prefix"]) + 1:].rpartition("-r")
+    entity_type, _, entity_id = head.partition("-")
+    AIReview = _MODEL["model"]
+    row = Session.scalar(select(AIReview).where(AIReview.entity_type == entity_type, AIReview.entity_id == entity_id))
+    if row is None or str(row.revision) != rev or row.status not in ("pending", "unavailable", "queued"):
+        return False
+    row.next_attempt_at = _now()
+    return True
+
+
+def decide(Session, entity_type, entity_id, status, note=""):
+    """Décision de l'administrateur système sur une revue « à trancher » : accepted | rejected."""
+    if status not in ("accepted", "rejected"):
+        raise ValueError("Décision invalide.")
+    row = status_of(Session, entity_type, entity_id)
+    classes = {spec["type"]: (cls, spec) for cls, spec in REGISTRY.items()}
+    cls, spec = classes.get(entity_type, (None, None))
+    obj = Session.get(cls, entity_id) if cls else None
+    if row is None or obj is None:
+        raise LookupError("Revue introuvable.")
+    row.status, row.result = status, {**(row.result or {}), "human_decision": status, "human_note": note[:500]}
+    _call(spec.get("on_decision"), obj, status, row.result)
+    if status == "rejected":
+        _alert(row, obj, spec, status, {"summary": note or "Refusé après vérification."})
+    elif CONFIG.get("notify") and spec["owner"]:
+        owner = _call(spec["owner"], obj)
+        if owner:
+            CONFIG["notify"](owner, f"{spec['label'].capitalize()} « {_title(obj, spec)} » validé",
+                             "Votre élément est validé.", _call(CONFIG.get("link"), spec["type"], obj) or "")
+    return row
 
 
 def status_of(Session, entity_type, entity_id):

@@ -53,6 +53,14 @@ class User(Base):
     phone: Mapped[str] = mapped_column(String(30), default="")
     language: Mapped[str] = mapped_column(String(5), default="fr")  # readme_cons §33 (migration 0001)
     timezone: Mapped[str] = mapped_column(String(40), default="Africa/Dakar")
+    # Profil (complété au passage en professionnel) et connexion Google (identifiant « sub » du compte Google).
+    avatar_key: Mapped[str] = mapped_column(String(255), default="")
+    bio: Mapped[str] = mapped_column(Text, default="")
+    address: Mapped[str] = mapped_column(String(255), default="")
+    lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    google_sub: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    whatsapp_opt_in: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at = created()
     last_seen_at = mapped_column(DateTime, nullable=True)
 
@@ -77,6 +85,20 @@ class ActivationToken(Base):
     created_at = created()
 
 
+class UserPlace(Base):
+    """Lieu de livraison enregistré par le client (« Chez moi », « Travail »…) : position prise sur place avec la
+    localisation du téléphone, réutilisable pour se faire livrer là-bas sans y être."""
+    __tablename__ = "user_places"
+    id: Mapped[str] = pk("plc_")
+    user_id: Mapped[str] = fk("users.id", nullable=False)
+    label: Mapped[str] = mapped_column(String(40))
+    lat: Mapped[float] = mapped_column(Float)
+    lng: Mapped[float] = mapped_column(Float)
+    accuracy_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    landmark: Mapped[str] = mapped_column(String(200), default="")
+    created_at = created()
+
+
 class LoginSession(Base):
     """Appareils connectés (Cons §4.1) : chaque connexion est révocable par l'utilisateur."""
     __tablename__ = "login_sessions"
@@ -84,6 +106,9 @@ class LoginSession(Base):
     user_id: Mapped[str] = fk("users.id", nullable=False)
     user_agent: Mapped[str] = mapped_column(String(200), default="")
     ip: Mapped[str] = mapped_column(String(64), default="")
+    # Jeton « Bearer » du front-end et de l'application mobile (empreinte seulement ; vide = session web).
+    token_hash: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    expires_at = mapped_column(DateTime, nullable=True)
     created_at = created()
     last_seen_at = mapped_column(DateTime, default=utcnow)
     revoked_at = mapped_column(DateTime, nullable=True)
@@ -153,15 +178,19 @@ class Plan(Base):
     price: Mapped[Decimal] = mapped_column(MONEY, default=ZERO)
     duration_days: Mapped[int] = mapped_column(Integer, default=30)
     max_establishments: Mapped[int] = mapped_column(Integer, default=1)
-    max_items: Mapped[int] = mapped_column(Integer, default=20)  # fiches permanentes publiées
-    max_daily_menus: Mapped[int] = mapped_column(Integer, default=1)  # menus du jour publiés simultanément
-    max_menu_entries: Mapped[int] = mapped_column(Integer, default=10)  # plats par menu du jour
+    max_items: Mapped[int] = mapped_column(Integer, default=20)  # plats génériques publiés
+    max_daily_menus: Mapped[int] = mapped_column(Integer, default=1)  # menus publiés simultanément
+    max_menu_entries: Mapped[int] = mapped_column(Integer, default=10)  # plats par menu
+    max_menus: Mapped[int] = mapped_column(Integer, default=3)  # menus créés (publiés ou non)
+    max_followers: Mapped[int] = mapped_column(Integer, default=100)  # abonnés par établissement (0 = illimité)
     max_staff: Mapped[int] = mapped_column(Integer, default=3)
     max_devices: Mapped[int] = mapped_column(Integer, default=1)
     included_validations: Mapped[int] = mapped_column(Integer, default=0)
     provisional: Mapped[bool] = mapped_column(Boolean, default=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    position: Mapped[int] = mapped_column(Integer, default=0)
+    position: Mapped[int] = mapped_column(Integer, default=0)  # rang de visibilité : plus haut = affiché d'abord
+    # Package caché : jamais proposé ni souscrit ; seul l'administrateur système « dashwood » l'accorde.
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 # =========================================================================== comptes professionnels (README 1 §5)
@@ -173,23 +202,41 @@ class BusinessAccount(Base):
     # establishment | commerce | producer | supplier | wholesaler | distributor
     seller_class: Mapped[str] = mapped_column(String(16))
     activity_codes: Mapped[list] = mapped_column(JSON, default=list)
-    legal_id: Mapped[str] = mapped_column(String(60), default="")  # NINEA / RCCM déclaré
+    legal_id: Mapped[str] = mapped_column(String(60), default="")  # registre de commerce (RCCM), facultatif
+    ninea: Mapped[str] = mapped_column(String(30), default="")  # NINEA, facultatif
     phone: Mapped[str] = mapped_column(String(30), default="")
+    # Identité de la structure seulement (le type d'activité se choisit par établissement) : nom, logo,
+    # couverture, adresse, position, téléphone, email, NINEA, registre de commerce.
+    cover_key: Mapped[str] = mapped_column(String(255), default="")
+    lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Coordonnées propres à la structure (séparées de celles de la personne) : logo, adresse, contacts.
+    phone2: Mapped[str] = mapped_column(String(30), default="")
+    email: Mapped[str] = mapped_column(String(160), default="")
+    email2: Mapped[str] = mapped_column(String(160), default="")
+    address: Mapped[str] = mapped_column(String(255), default="")
+    logo_key: Mapped[str] = mapped_column(String(255), default="")
+    # Verdict de Y-GPU sur la structure (socle/autoreview) : pending | accepted | rejected | review
+    validation_status: Mapped[str] = mapped_column(String(10), default="pending", index=True)
     # pending | qualified | review | rejected | suspended
     qualification_status: Mapped[str] = mapped_column(String(12), default="pending", index=True)
     qualification_note: Mapped[str] = mapped_column(Text, default="")
     qualified_by_id: Mapped[str | None] = fk("users.id")
     qualified_at = mapped_column(DateTime, nullable=True)
-    plan_code: Mapped[str] = mapped_column(String(24), default="decouverte")
+    plan_code: Mapped[str] = mapped_column(String(24), default="classique")
     created_at = created()
     owner = relationship("User", foreign_keys=[owner_user_id])
     establishments = relationship("Establishment", back_populates="account", order_by="Establishment.name")
 
 
 class Subscription(Base):
+    """Package d'un établissement (chaque établissement a le sien, sa gestion et sa comptabilité propres)."""
     __tablename__ = "subscriptions"
     id: Mapped[str] = pk("sub_")
     account_id: Mapped[str] = fk("business_accounts.id", nullable=False)
+    establishment_id: Mapped[str | None] = fk("establishments.id")
+    granted_by_id: Mapped[str | None] = fk("users.id")  # package accordé (sans paiement) par « dashwood »
+    note: Mapped[str] = mapped_column(String(255), default="")
     plan_code: Mapped[str] = mapped_column(String(24))
     price: Mapped[Decimal] = mapped_column(MONEY)
     # pending_payment | active | expired | cancelled | replaced
@@ -238,6 +285,10 @@ class Establishment(Base):
     wave_number: Mapped[str] = mapped_column(String(30), default="")
     orange_money_number: Mapped[str] = mapped_column(String(30), default="")
     status: Mapped[str] = mapped_column(String(16), default="draft", index=True)  # draft | published | suspended
+    # Verdict de Y-GPU (socle/autoreview) : pending | accepted | rejected | review. L'établissement n'est publié
+    # qu'une fois accepté ; il l'est alors automatiquement s'il est complet et que le titulaire le souhaite.
+    validation_status: Mapped[str] = mapped_column(String(10), default="pending", index=True)
+    auto_publish: Mapped[bool] = mapped_column(Boolean, default=True)
     # none | closed | temporarily_unavailable | orders_suspended
     override: Mapped[str] = mapped_column(String(24), default="none")
     override_note: Mapped[str] = mapped_column(String(255), default="")
@@ -247,6 +298,10 @@ class Establishment(Base):
     accent: Mapped[str] = mapped_column(String(7), default="#e8590c")
     rating_avg: Mapped[float] = mapped_column(Float, default=0)
     rating_count: Mapped[int] = mapped_column(Integer, default=0)
+    # Package de l'établissement (et non de la structure) : capacités et rang de visibilité.
+    plan_code: Mapped[str] = mapped_column(String(24), default="classique")
+    # Votes des clients (un par compte) : échelle de 0 à 9 étoiles relative au plus voté.
+    vote_count: Mapped[int] = mapped_column(Integer, default=0, index=True)
     published_at = mapped_column(DateTime, nullable=True)
     created_at = created()
     account = relationship("BusinessAccount", back_populates="establishments")
@@ -272,8 +327,11 @@ class StaffMember(Base):
     id: Mapped[str] = pk("stf_")
     establishment_id: Mapped[str] = fk("establishments.id", nullable=False)
     user_id: Mapped[str] = fk("users.id", nullable=False)
-    status: Mapped[str] = mapped_column(String(10), default="active")  # active | disabled
+    # pending_approval (ajouté par un gérant, en attente du propriétaire) | active | disabled
+    status: Mapped[str] = mapped_column(String(16), default="active")
     invited_by_id: Mapped[str | None] = fk("users.id")
+    approved_by_id: Mapped[str | None] = fk("users.id")
+    approved_at = mapped_column(DateTime, nullable=True)
     created_at = created()
     user = relationship("User", foreign_keys=[user_id], lazy="selectin")
     posts = relationship("StaffPost", primaryjoin="and_(StaffPost.member_id == StaffMember.id, "
@@ -325,6 +383,8 @@ class Item(Base):
     available_days: Mapped[list] = mapped_column(JSON, default=list)  # [] = tous les jours
     prep_minutes: Mapped[int] = mapped_column(Integer, default=0)
     ingredients: Mapped[str] = mapped_column(Text, default="")
+    cuisine: Mapped[str] = mapped_column(String(20), default="", index=True)  # referentials.CUISINES
+    halal: Mapped[bool] = mapped_column(Boolean, default=True)  # False : porc, alcool ou autre élément non halal
     allergens: Mapped[list] = mapped_column(JSON, default=list)
     storage_info: Mapped[str] = mapped_column(String(255), default="")
     origin: Mapped[str] = mapped_column(String(120), default="")  # déclarée par le vendeur
@@ -380,13 +440,14 @@ class Option(Base):
 
 
 class DailyMenu(Base):
-    """Menu du jour (README 1 §4.1, README 2 §5.1)."""
+    """Menu d'un établissement (petit-déjeuner, déjeuner, dîner, menu du jour…) : une sélection de plats génériques,
+    disponible chaque jour dans sa plage horaire (vide = toute la journée) et, facultativement, entre deux dates."""
     __tablename__ = "daily_menus"
     id: Mapped[str] = pk("dmn_")
     establishment_id: Mapped[str] = fk("establishments.id", nullable=False)
     title: Mapped[str] = mapped_column(String(120))
-    start_date = mapped_column(Date, nullable=False)
-    end_date = mapped_column(Date, nullable=False)
+    start_date = mapped_column(Date, nullable=True)  # None = sans date de début
+    end_date = mapped_column(Date, nullable=True)  # None = permanent
     publish_at = mapped_column(DateTime, nullable=True)  # publication programmée (UTC)
     available_from: Mapped[str] = mapped_column(String(5), default="")
     available_until: Mapped[str] = mapped_column(String(5), default="")
@@ -426,13 +487,13 @@ class ValidationJob(Base):
     engine: Mapped[str] = mapped_column(String(16), default="")
     model_version: Mapped[str] = mapped_column(String(40), default="")
     decision: Mapped[str] = mapped_column(String(8), default="")  # accept | reject | review
+    requested_by_id: Mapped[str | None] = fk("users.id")  # créateur de la version, avisé du résultat
+    next_attempt_at = mapped_column(DateTime, nullable=True, index=True)
     score: Mapped[float | None] = mapped_column(Float, nullable=True)
     checks: Mapped[dict] = mapped_column(JSON, default=dict)
     reasons: Mapped[list] = mapped_column(JSON, default=list)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str] = mapped_column(String(255), default="")
-    gpu_seconds: Mapped[float] = mapped_column(Float, default=0)
-    cost: Mapped[Decimal] = mapped_column(MONEY, default=ZERO)
     reviewed_by_id: Mapped[str | None] = fk("users.id")
     review_decision: Mapped[str] = mapped_column(String(8), default="")
     review_note: Mapped[str] = mapped_column(Text, default="")
@@ -442,30 +503,43 @@ class ValidationJob(Base):
     item = relationship("Item", lazy="selectin")
 
 
-class AIUsage(Base):
-    """Consommation de services IA facturée à l'usage (une tentative échouée n'est jamais facturée)."""
-    __tablename__ = "ai_usages"
-    id: Mapped[str] = pk("aiu_")
-    request_id: Mapped[str] = mapped_column(String(40), unique=True)
-    account_id: Mapped[str] = fk("business_accounts.id", nullable=False)
-    user_id: Mapped[str | None] = fk("users.id")
-    kind: Mapped[str] = mapped_column(String(12))  # validation | generation
-    words: Mapped[int] = mapped_column(Integer, default=0)
-    cost: Mapped[Decimal] = mapped_column(MONEY, default=ZERO)
-    included: Mapped[bool] = mapped_column(Boolean, default=False)  # couvert par le package
-    status: Mapped[str] = mapped_column(String(10))
-    engine: Mapped[str] = mapped_column(String(16), default="")
-    gpu_seconds: Mapped[float] = mapped_column(Float, default=0)
-    period: Mapped[str] = mapped_column(String(7), index=True)
-    created_at = created()
 
 
 # =========================================================================== commandes (README 1 §7, README 2 §8–9)
+class Checkout(Base):
+    """Panier validé par le client : une commande par restaurant, un seul paiement (plats + livraison + service)
+    et, en livraison, une seule mission Y-Transit avec un point de collecte par restaurant."""
+    __tablename__ = "checkouts"
+    id: Mapped[str] = pk("chk_")
+    number: Mapped[str] = mapped_column(String(24), unique=True)
+    customer_user_id: Mapped[str | None] = fk("users.id")
+    customer_name: Mapped[str] = mapped_column(String(120))
+    customer_phone: Mapped[str] = mapped_column(String(30))
+    customer_email: Mapped[str] = mapped_column(String(160), default="")
+    tracking_hash: Mapped[str] = mapped_column(String(64), index=True)
+    mode: Mapped[str] = mapped_column(String(10))  # delivery | pickup | dine_in
+    delivery_address: Mapped[dict] = mapped_column(JSON, default=dict)
+    quote: Mapped[dict] = mapped_column(JSON, default=dict)  # distance, durée, arrêts, détail du tarif Y-Transit
+    items_total: Mapped[Decimal] = mapped_column(MONEY, default=ZERO)
+    service_fee: Mapped[Decimal] = mapped_column(MONEY, default=ZERO)
+    delivery_fee: Mapped[Decimal] = mapped_column(MONEY, default=ZERO)
+    total: Mapped[Decimal] = mapped_column(MONEY, default=ZERO)
+    # unpaid | pending | paid | partially_refunded | refunded
+    payment_status: Mapped[str] = mapped_column(String(20), default="unpaid", index=True)
+    # placed | cancelled | completed
+    status: Mapped[str] = mapped_column(String(12), default="placed", index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(80), unique=True, nullable=True)
+    created_at = created()
+    updated_at = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    orders = relationship("Order", order_by="Order.created_at", lazy="selectin", viewonly=True)
+
+
 class Order(Base):
     __tablename__ = "orders"
     id: Mapped[str] = pk("ord_")
     number: Mapped[str] = mapped_column(String(24), unique=True)
     establishment_id: Mapped[str] = fk("establishments.id", nullable=False)
+    group_id: Mapped[str | None] = fk("checkouts.id")  # panier multi-restaurants : un paiement, une livraison
     customer_user_id: Mapped[str | None] = fk("users.id")
     customer_name: Mapped[str] = mapped_column(String(120))
     customer_phone: Mapped[str] = mapped_column(String(30))
@@ -588,7 +662,9 @@ class TransitMission(Base):
     """Demande de livraison Y-Transit. Une seule mission par commande ; clé d'idempotence stable (README 4 §9)."""
     __tablename__ = "transit_missions"
     id: Mapped[str] = pk("trm_")
+    # Commande « de tête » ; pour un panier multi-restaurants, la mission couvre toutes les commandes du panier.
     order_id: Mapped[str] = mapped_column(String(32), ForeignKey("orders.id"), unique=True)
+    group_id: Mapped[str | None] = mapped_column(String(32), ForeignKey("checkouts.id"), unique=True, nullable=True)
     establishment_id: Mapped[str] = fk("establishments.id", nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(80), unique=True)
     # pending | requested | searching_courier | courier_assigned | courier_arriving | at_pickup | picked_up |
@@ -636,18 +712,22 @@ class Payment(Base):
     __tablename__ = "payments"
     id: Mapped[str] = pk("pay_")
     reference: Mapped[str] = mapped_column(String(24), unique=True)
-    purpose: Mapped[str] = mapped_column(String(14))  # order | subscription | ai_statement
+    purpose: Mapped[str] = mapped_column(String(14))  # checkout | order | subscription
     purpose_id: Mapped[str] = mapped_column(String(48), index=True)
     establishment_id: Mapped[str | None] = fk("establishments.id")
     account_id: Mapped[str | None] = fk("business_accounts.id")
     payer_user_id: Mapped[str | None] = fk("users.id")
-    # wave | orange_money | cash | card | gpu_wallet | cod
+    # wave | orange_money | cash | card | cod
     method: Mapped[str] = mapped_column(String(14))
     amount: Mapped[Decimal] = mapped_column(MONEY)
     # pending | confirmed | failed | cancelled | refunded | partially_refunded
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     provider_reference: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True)
-    confirmation_source: Mapped[str] = mapped_column(String(12), default="")  # webhook | staff | wallet | transit
+    confirmation_source: Mapped[str] = mapped_column(String(12), default="")  # webhook | staff | transit
+    # Fournisseur de paiement centralisé (services/paygate.py) : simulated | paydunya ; lien de paiement et jeton.
+    provider: Mapped[str] = mapped_column(String(12), default="")
+    checkout_url: Mapped[str] = mapped_column(String(500), default="")
+    provider_token: Mapped[str] = mapped_column(String(80), default="")
     recorded_by_id: Mapped[str | None] = fk("users.id")
     confirmed_by_id: Mapped[str | None] = fk("users.id")
     confirmed_at = mapped_column(DateTime, nullable=True)
@@ -669,6 +749,44 @@ class Refund(Base):
 
 
 # =========================================================================== qualité (README 1 §12)
+class Settlement(Base):
+    """Répartition d'une commande terminée (paiements centralisés) : part du restaurant et part de Y-Transit,
+    chacune diminuée de la commission de la plateforme. Une seule ligne par (commande, bénéficiaire)."""
+    __tablename__ = "settlements"
+    __table_args__ = (UniqueConstraint("order_id", "beneficiary_type"),)
+    id: Mapped[str] = pk("stl_")
+    order_id: Mapped[str] = fk("orders.id", nullable=False)
+    group_id: Mapped[str | None] = fk("checkouts.id")
+    beneficiary_type: Mapped[str] = mapped_column(String(14))  # establishment | ytransit
+    beneficiary_id: Mapped[str] = mapped_column(String(32), index=True)
+    gross: Mapped[Decimal] = mapped_column(MONEY)
+    commission: Mapped[Decimal] = mapped_column(MONEY)
+    net: Mapped[Decimal] = mapped_column(MONEY)
+    payout_id: Mapped[str | None] = fk("payouts.id")
+    created_at = created()
+
+
+class Payout(Base):
+    """Reversement groupé (une fois par période) au restaurant ou à Y-Transit, via le fournisseur de paiement."""
+    __tablename__ = "payouts"
+    id: Mapped[str] = pk("po_")
+    reference: Mapped[str] = mapped_column(String(24), unique=True)
+    beneficiary_type: Mapped[str] = mapped_column(String(14))
+    beneficiary_id: Mapped[str] = mapped_column(String(32), index=True)
+    method: Mapped[str] = mapped_column(String(14), default="")  # wave | orange_money | bank
+    account: Mapped[str] = mapped_column(String(40), default="")  # numéro de reversement
+    gross: Mapped[Decimal] = mapped_column(MONEY, default=ZERO)
+    commission: Mapped[Decimal] = mapped_column(MONEY, default=ZERO)
+    amount: Mapped[Decimal] = mapped_column(MONEY, default=ZERO)
+    # pending | processing | paid | failed | on_hold (numéro de reversement manquant)
+    status: Mapped[str] = mapped_column(String(12), default="pending", index=True)
+    provider_reference: Mapped[str] = mapped_column(String(80), default="")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str] = mapped_column(String(255), default="")
+    created_at = created()
+    paid_at = mapped_column(DateTime, nullable=True)
+
+
 class Rating(Base):
     """Avis client : l'établissement et la préparation sont notés séparément de la livraison Y-Transit."""
     __tablename__ = "ratings"
@@ -681,6 +799,16 @@ class Rating(Base):
     comment: Mapped[str] = mapped_column(String(500), default="")
     status: Mapped[str] = mapped_column(String(10), default="published")  # published | hidden
     moderation_note: Mapped[str] = mapped_column(String(255), default="")
+    created_at = created()
+
+
+class EstablishmentVote(Base):
+    """Vote d'un client pour un établissement : un seul par compte, retirable."""
+    __tablename__ = "establishment_votes"
+    __table_args__ = (UniqueConstraint("user_id", "establishment_id"),)
+    id: Mapped[str] = pk("vot_")
+    user_id: Mapped[str] = fk("users.id", nullable=False)
+    establishment_id: Mapped[str] = fk("establishments.id", nullable=False)
     created_at = created()
 
 
@@ -884,48 +1012,6 @@ class LocalOperation(Base):
     created_at = created()
 
 
-# =========================================================================== allocation GPU (readme_cons §5.1)
-# Tables historiques de l'ancienne allocation GPU : la gestion des GPU relève désormais entièrement de Y-GPU
-# (ordinateurs internes, application desktop). Conservées vides pour ne rien perdre ; plus aucun code ne les écrit.
-class GpuAllocation(Base):
-    __tablename__ = "gpu_allocations"
-    id: Mapped[str] = pk("gpu_")
-    user_id: Mapped[str] = fk("users.id", nullable=False)
-    device_name: Mapped[str] = mapped_column(String(80))
-    gpu_model: Mapped[str] = mapped_column(String(80), default="")
-    vram_gb: Mapped[int] = mapped_column(Integer)
-    hours_per_day: Mapped[int] = mapped_column(Integer)
-    status: Mapped[str] = mapped_column(String(10), default="active")  # active | paused | revoked
-    created_at = created()
-
-
-class WalletEntry(Base):
-    """Compte de rémunération GPU : registre de mouvements (solde = somme), distinct de la comptabilité métier."""
-    __tablename__ = "wallet_entries"
-    id: Mapped[str] = pk("wle_")
-    user_id: Mapped[str] = fk("users.id", nullable=False)
-    kind: Mapped[str] = mapped_column(String(20))
-    amount: Mapped[Decimal] = mapped_column(MONEY)
-    reference: Mapped[str] = mapped_column(String(80), unique=True)
-    details: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at = created()
-
-
-class Withdrawal(Base):
-    __tablename__ = "withdrawals"
-    id: Mapped[str] = pk("wdr_")
-    user_id: Mapped[str] = fk("users.id", nullable=False)
-    amount: Mapped[Decimal] = mapped_column(MONEY)
-    method: Mapped[str] = mapped_column(String(14))
-    phone: Mapped[str] = mapped_column(String(30))
-    status: Mapped[str] = mapped_column(String(12), default="requested", index=True)
-    receipt_number: Mapped[str] = mapped_column(String(30), default="")
-    note: Mapped[str] = mapped_column(String(255), default="")
-    processed_by_id: Mapped[str | None] = fk("users.id")
-    processed_at = mapped_column(DateTime, nullable=True)
-    created_at = created()
-
-
 class ApiRequestLog(Base):
     """Journal des appels entrants machine (webhooks, appareils locaux, Workshop Cloud). Aucun corps sensible."""
     __tablename__ = "api_request_logs"
@@ -968,6 +1054,8 @@ class Notification(Base):
     link: Mapped[str] = mapped_column(String(255), default="")
     dedup_key: Mapped[str | None] = mapped_column(String(120), unique=True, nullable=True)
     read_at = mapped_column(DateTime, nullable=True)
+    # Copie WhatsApp (envoyée par le worker, jamais pendant la requête) : "" | pending | sent | failed | skipped
+    whatsapp_status: Mapped[str] = mapped_column(String(8), default="", index=True)
     created_at = created()
 
 

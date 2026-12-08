@@ -142,8 +142,7 @@ def local_sync():
 # ------------------------------------------------------------------ métriques
 @bp.route("/ygpu/callback", methods=["POST"])
 def ygpu_callback():
-    """Rappel signé de Y-GPU (fin d'analyse) : la tâche en attente est réinterrogée au prochain cycle."""
-    from ..models import ValidationJob
+    """Rappel signé de Y-GPU (fin d'analyse) : la validation concernée est relue au prochain cycle du worker."""
     from ..socle import ygpu_client
     g.api_client = "ygpu"
     raw = request.get_data(cache=False)
@@ -155,10 +154,9 @@ def ygpu_callback():
         data = json.loads(raw)
     except ValueError:
         raise DomainError("JSON invalide.")
-    job = Session.scalar(select(ValidationJob).where(ValidationJob.request_id == str(data.get("request_id") or "")))
-    known = bool(job and job.engine == "ygpu-pending")
-    if known:
-        job.status = "queued"
+    from ..services import reviews, validation
+    rid = str(data.get("request_id") or "")
+    known = validation.on_callback(rid) or reviews.on_callback(rid)
     return envelope({"known": known}, "received")
 
 

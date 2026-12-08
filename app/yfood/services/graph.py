@@ -39,6 +39,7 @@ EDGES = [
     E("placed", Order, "users", "customer_user_id", "orders", "id", ()),
     E("contains", OrderLine, "orders", "order_id", "items", "item_id", ('quantity',)),
     E("subscribed", Subscription, "accounts", "account_id", "subscriptions", "id", ()),
+    E("package_of", Subscription, "establishments", "establishment_id", "subscriptions", "id", ()),
     E("supplies", Supplier, "suppliers", "id", "establishments", "establishment_id", ()),
     E("is_establishment", Supplier, "suppliers", "id", "establishments", "linked_establishment_id", ()),
     E("stocks", Ingredient, "establishments", "establishment_id", "ingredients", "id", ()),

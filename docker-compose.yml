@@ -1,7 +1,10 @@
 name: y-food
-# Pile Y-Food (application app/). L'ancienne pile (projet compose « yfood ») est conservée dans
-# docker-compose.legacy.yml ; ce projet porte un autre nom et ne touche jamais ses conteneurs.
-# Arrêter l'ancien conteneur yfood-api avant de démarrer celle-ci (même port 5004).
+# Pile Y-Food :
+# - yfood-api       : toute la logique (API /api/v1, jetons Bearer, webhooks, médias) — app/ ;
+# - yfood-frontend  : affichage uniquement (application Vue, PWA) — frontend/ ; relaie /api et /media vers yfood-api ;
+# - yfood-worker    : tâches de fond (validation Y-GPU, livraisons Y-Transit, reversements, WhatsApp…) ;
+# - service comptable séparé (sa propre base), PostgreSQL, Redis, ArangoDB, SeaweedFS.
+# L'application mobile (Y-Mobile, Capacitor) embarque le même front-end et appelle yfood-api en HTTPS.
 
 # Valeurs sensibles : aucune valeur par défaut, elles viennent de .env (voir .env.example).
 x-app-env: &app-env
@@ -22,7 +25,15 @@ x-app-env: &app-env
   ARANGO_USER: ${YF_ARANGO_USER:-root}
   ARANGO_PASSWORD: ${YF_ARANGO_PASSWORD:?YF_ARANGO_PASSWORD doit etre defini dans .env}
   SEAWEED_ACCESS_KEY: ${YF_SEAWEED_ACCESS_KEY:?YF_SEAWEED_ACCESS_KEY doit etre defini dans .env}
-  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:5004}
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:50084}
+  # Front-end séparé (liens des notifications, page de paiement) et origines autorisées (application mobile).
+  FRONTEND_BASE_URL: ${FRONTEND_BASE_URL:-http://localhost:5004}
+  CORS_ORIGINS: ${CORS_ORIGINS:-capacitor://localhost,https://localhost}
+  GOOGLE_CLIENT_IDS: ${GOOGLE_CLIENT_IDS:-}
+  # Paiements centralisés : simulated (essais, aucun argent réel) | paydunya (clés PAYDUNYA_* dans .env).
+  PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-simulated}
+  # Y-Transit (API partenaires) : URL ; clé et secret des webhooks dans .env.
+  YTRANSIT_URL: ${YTRANSIT_URL:-}
   KAFKA_BROKERS: ${YF_KAFKA_BROKERS:-}
   SEED_DEMO: ${SEED_DEMO:-false}
   TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-0}
@@ -163,14 +174,15 @@ services:
       yfood-accounting-db: {condition: service_healthy}
       yfood-redis: {condition: service_started}
 
-  yfood-web:
-    container_name: yfood-web
+  # API : toute la logique métier. Interface locale uniquement : exposer via un reverse proxy HTTPS
+  # (domaine de l'API, appelé par l'application mobile).
+  yfood-api:
+    container_name: yfood-api
     <<: *hardening
     image: y-food/app:dev
     env_file: [.env]
     environment: *app-env
-    # Interface locale uniquement : exposer via un reverse proxy HTTPS.
-    ports: ["127.0.0.1:${APP_PORT:-5004}:8000"]
+    ports: ["127.0.0.1:${APP_PORT:-50084}:8000"]
     volumes: [yfood_storage:/app/storage, yfood_backups:/backups:ro]
     networks:
       backend:
@@ -180,7 +192,27 @@ services:
     depends_on:
       yfood-bootstrap: {condition: service_completed_successfully}
 
-  # Tâches planifiées : réservations, propositions, menus, validations IA, missions Y-Transit, abonnements.
+  # Front-end : fichiers statiques (Vue), aucune logique métier ; /api et /media relayés vers yfood-api.
+  yfood-frontend:
+    container_name: yfood-frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_TILE_URL: ${TILE_URL:-https://tile.openstreetmap.org/{z}/{x}/{y}.png}
+    image: y-food/frontend:dev
+    environment:
+      YFOOD_API_UPSTREAM: http://yfood-api:8000
+      TILE_HOST: ${TILE_HOST:-}
+    ports: ["127.0.0.1:${FRONT_PORT:-5004}:8080"]
+    networks: [frontend]
+    read_only: true
+    tmpfs: ["/tmp", "/var/cache/nginx", "/var/run", "/etc/nginx/conf.d"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    depends_on: [yfood-api]
+
+  # Tâches planifiées : réservations, propositions, menus, validation Y-GPU, missions Y-Transit, reversements,
+  # copies WhatsApp des notifications, abonnements.
   yfood-worker:
     container_name: yfood-worker
     <<: *hardening

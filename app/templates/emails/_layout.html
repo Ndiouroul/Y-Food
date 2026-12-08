@@ -1,12 +1,28 @@
 <!doctype html>
-<html lang="fr"><body style="margin:0;padding:28px;background:#eef4ff;font-family:Arial,Helvetica,sans-serif;color:#0b1220">
-<div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #dbe6fe">
-  <div style="background:linear-gradient(135deg,#1d5bd6,#0b1f4d);padding:24px 28px;color:#fff">
-    <div style="font-size:22px;font-weight:700">Y-Food</div>
-    <div style="font-size:12px;opacity:.85;margin-top:2px">Le bon produit, près de chez vous.</div>
-  </div>
-  <div style="padding:28px">{% block content %}{% endblock %}</div>
-  <div style="padding:16px 28px;border-top:1px solid #eef2f8;background:#f8fafd;font-size:12px;color:#5b6780">
-    Cet email a été envoyé automatiquement par Y-Food (écosystème Cons). Ne le transférez pas : il peut contenir un lien personnel.
-  </div>
-</div></body></html>
+{# Charte du site Y-Food : orange (#f97316 / #ea580c) dominant, bleu nuit (#021d4a) pour le texte, logo « Y » carré arrondi.
+   Mise en page en tableaux et styles en ligne : lisible dans Gmail, Outlook et les applications mobiles (pas d'image à charger). #}
+<html lang="{{ lang or 'fr' }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>{{ subject }}</title></head>
+<body style="margin:0;padding:0;background:#fff4ea;font-family:Arial,Helvetica,sans-serif;color:#021d4a">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fff4ea;padding:28px 12px">
+<tr><td align="center">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #fde0c5">
+    <tr><td style="background-color:#f97316;background-image:linear-gradient(135deg,#f97316,#ea580c);padding:22px 28px">
+      <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+        <td style="width:42px;height:42px;background:#ffffff;border-radius:12px;text-align:center;vertical-align:middle;font-size:24px;font-weight:800;color:#ea580c;line-height:42px">Y</td>
+        <td style="padding-left:12px;vertical-align:middle">
+          <div style="font-size:22px;font-weight:800;color:#ffffff;line-height:1.1">Y-<span style="color:#021d4a">Food</span></div>
+          <div style="font-size:12px;color:#fff1e6;margin-top:3px">{{ 'Good food, close to you.' if lang == 'en' else 'Le bon produit, près de chez vous.' }}</div>
+        </td>
+      </tr></table>
+    </td></tr>
+    <tr><td style="height:4px;background:#021d4a;font-size:0;line-height:0">&nbsp;</td></tr>
+    <tr><td style="padding:28px 28px 22px">{% block content %}{% endblock %}
+      {% if link %}<p style="font-size:12px;line-height:1.5;color:#7a6a5c;margin:18px 0 0">{{ 'Button not working? Copy this link into your browser:' if lang == 'en' else 'Le bouton ne marche pas ? Copiez ce lien dans votre navigateur :' }}<br>
+        <a href="{{ (config.FRONTEND_BASE_URL or config.PUBLIC_BASE_URL or '') ~ link if link.startswith('/') else link }}" style="color:#ea580c;word-break:break-all">{{ (config.FRONTEND_BASE_URL or config.PUBLIC_BASE_URL or '') ~ link if link.startswith('/') else link }}</a></p>{% endif %}
+    </td></tr>
+    <tr><td style="padding:16px 28px;border-top:1px solid #fde7d3;background:#fff8f2;font-size:12px;line-height:1.5;color:#7a6a5c">
+      {{ 'This email was sent automatically by Y-Food (Cons ecosystem). Do not forward it: it may contain a personal link.' if lang == 'en' else 'Cet email a été envoyé automatiquement par Y-Food (écosystème Cons). Ne le transférez pas : il peut contenir un lien personnel.' }}
+    </td></tr>
+  </table>
+</td></tr></table>
+</body></html>

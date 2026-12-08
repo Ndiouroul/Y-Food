@@ -7,7 +7,7 @@
 <h2>Packages</h2>
 <div class="grid g2">{% for p in plans %}<form class="card card-body form" method="post">{{ csrf() }}<input type="hidden" name="ref" value="plan"><input type="hidden" name="id" value="{{ p.id }}">
   <div class="row between"><input name="name" value="{{ p.name }}" class="grow"><span class="mono small">{{ p.code }}</span></div>
-  <div class="grid g4">{% for f, l in [('price', 'Prix'), ('duration_days', 'Durée (j)'), ('max_establishments', 'Établissements'), ('max_items', 'Fiches'), ('max_daily_menus', 'Menus'), ('max_menu_entries', 'Plats/menu'), ('max_staff', 'Employés'), ('max_devices', 'Appareils'), ('included_validations', 'Validations incluses')] %}<div class="field"><label class="small">{{ l }}</label><input name="{{ f }}" value="{{ p[f] | int }}"></div>{% endfor %}</div>
+  <div class="grid g4">{% for f, l in [('price', 'Prix'), ('duration_days', 'Durée (j)'), ('max_establishments', 'Établissements'), ('max_items', 'Fiches'), ('max_daily_menus', 'Menus'), ('max_menu_entries', 'Plats/menu'), ('max_staff', 'Employés'), ('max_devices', 'Appareils')] %}<div class="field"><label class="small">{{ l }}</label><input name="{{ f }}" value="{{ p[f] | int }}"></div>{% endfor %}</div>
   <div class="row"><label class="opt"><input type="checkbox" name="provisional" value="1" {{ 'checked' if p.provisional }}> provisoire</label><select name="active"><option value="1">Actif</option><option value="0" {{ 'selected' if not p.active }}>Inactif</option></select><button class="btn btn-sm">Enregistrer</button></div></form>{% endfor %}</div>
 <div class="grid g2" style="margin-top:1.4rem;align-items:start">
   <div><h2>Types d'activité</h2>

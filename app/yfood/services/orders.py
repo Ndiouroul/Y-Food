@@ -29,7 +29,8 @@ LABELS = {
     "created": "Créée", "received": "Reçue", "availability_check": "Vérification en caisse",
     "awaiting_customer_confirmation": "Modification proposée", "confirmed": "Confirmée", "rejected": "Refusée",
     "in_preparation": "En préparation", "preparation_completed": "Préparation terminée",
-    "awaiting_service": "À servir", "ready_for_pickup": "Prête au retrait", "handoff_to_transit": "Transmise à Y-Transit",
+    "awaiting_service": "À servir", "ready_for_pickup": "Prête au retrait",
+    "handoff_to_transit": "Livraison en cours de traitement",
     "delivering": "En livraison", "served": "Servie", "collected": "Retirée", "delivered": "Livrée",
     "cancelled": "Annulée", "incident": "Incident",
 }
@@ -99,8 +100,12 @@ def by_tracking(number, raw_token, user=None):
 def notify_customer(order, title, body=""):
     """Notification minimale (numéro et état, sans détail privé de la commande)."""
     link = f"/commande/{order.number}"
+    if order.group_id:
+        from ..models import Checkout
+        chk = Session.get(Checkout, order.group_id)
+        link = f"/commandes/{chk.number}" if chk else link
     if order.customer_user_id:
-        notify(order.customer_user_id, "order", title, body, link=link)
+        notify(order.customer_user_id, "order", title, body, link=link, whatsapp=True)
     if order.customer_email:
         from . import mailer
         mailer.send_email(order.customer_email, title, "notification", title=title, body=body, link="", text=body)
@@ -108,8 +113,8 @@ def notify_customer(order, title, body=""):
 
 def _staff_notify(order, perms, title, body=""):
     est = order.establishment
-    accounts.notify_establishment(est, perms, title, body, link=f"/pro/{est.id}/commandes/{order.id}",
-                                  dedup_key=f"{order.id}:{title}")
+    accounts.notify_establishment(est, perms, title, body, link=f"/pro/postes/{est.id}",
+                                  dedup_key=f"{order.id}:{title}", whatsapp=True)
 
 
 # ------------------------------------------------------------------ chiffrage (README 1 §4.3 : prix final avant envoi)
@@ -118,24 +123,34 @@ def _entry_and_menu(est, entry_id):
     if not entry:
         raise DomainError("Plat du menu introuvable.")
     menu = Session.get(DailyMenu, entry.menu_id)
-    today = accounts.local_now().date()
-    if menu.establishment_id != est.id or menu.status != "published" or not (menu.start_date <= today <= menu.end_date):
-        raise DomainError("Ce menu du jour n'est plus proposé.")
+    if menu.establishment_id != est.id or not catalog.menu_open(menu):
+        raise DomainError(f"Le menu « {menu.title} » n'est pas servi en ce moment.")
     return entry, menu
 
 
 def price_line(est, raw):
     """Chiffre une ligne demandée : article publié, options autorisées, quantité, prix (base + options)."""
-    item = Session.get(Item, (raw or {}).get("item_id") or "")
+    raw = raw or {}
+    item_id = raw.get("item_id")
+    if not item_id and raw.get("entry_id"):  # plat choisi dans un menu : le plat se déduit de la ligne du menu
+        found_entry = Session.get(DailyMenuEntry, str(raw["entry_id"]))
+        item_id = found_entry.item_id if found_entry else None
+    item = Session.get(Item, item_id or "")
     if not item or item.establishment_id != est.id:
-        raise DomainError("Article introuvable.")
+        raise DomainError("Un plat du panier n'existe plus : retirez-le puis ajoutez-le de nouveau.")
     entry = menu = None
     if raw.get("entry_id"):
         entry, menu = _entry_and_menu(est, raw["entry_id"])
         if entry.item_id != item.id:
             raise DomainError("Article incohérent avec le menu.")
     elif not item.in_catalog:
-        raise DomainError(f"« {item.public.get('name', item.name)} » n'est proposé qu'au menu du jour.")
+        # Plat générique : vendu seulement à travers un menu ouvert maintenant. Une entrée sans prix ni quantité
+        # propres n'a pas besoin d'être suivie (le plat garde son prix et son éventuel stock).
+        found = catalog.open_entry(item)
+        if found is None:
+            raise DomainError(f"« {item.public.get('name', item.name)} » n'est proposé dans aucun menu en ce moment.")
+        if found.price is not None or found.quantity_limit is not None:
+            entry, menu = _entry_and_menu(est, found.id)
     quantity = qty(raw.get("quantity") or 1)
     limits = settings.current()["orders"]
     if quantity > limits["max_quantity_per_line"]:
@@ -260,8 +275,9 @@ def expire_holds():
 
 
 # ------------------------------------------------------------------ création (README 2 §8.1)
-def create(est, customer, data, idempotency_key):
-    """Crée la commande. ``data`` : mode, table, lines, payment_mode, method, contact, delivery, quoted_fee."""
+def create(est, customer, data, idempotency_key, group=None):
+    """Crée la commande. ``data`` : mode, table, lines, payment_mode, method, contact, delivery, quoted_fee.
+    Avec ``group`` (panier validé, services/checkout.py) : paiement unique et livraison portés par le panier."""
     if not idempotency_key or len(idempotency_key) > 80:
         raise DomainError("Requête invalide, rechargez la page.")
     existing = Session.scalar(select(Order).where(Order.idempotency_key == idempotency_key))
@@ -277,8 +293,8 @@ def create(est, customer, data, idempotency_key):
     if mode not in MODES or not getattr(est, mode):
         raise DomainError("Mode de réception non proposé par l'établissement.")
     rules = accounts.rules(est)
-    payment_mode = data.get("payment_mode")
-    if payment_mode not in rules["payment_modes"] or payment_mode not in PAYMENT_FOR_MODE[mode]:
+    payment_mode = "online" if group is not None else data.get("payment_mode")
+    if group is None and (payment_mode not in rules["payment_modes"] or payment_mode not in PAYMENT_FOR_MODE[mode]):
         raise DomainError("Mode de paiement non disponible pour ce mode de réception.")
     name = (data.get("customer_name") or (customer.display_name if customer else "")).strip()[:120]
     phone = clean_phone(data.get("customer_phone") or (customer.phone if customer else ""), required=True)
@@ -287,20 +303,25 @@ def create(est, customer, data, idempotency_key):
     if len(name) < 2:
         raise DomainError("Indiquez votre nom.")
     delivery = None
-    if mode == "delivery":
+    if mode == "delivery" and group is not None:
+        if not est.delivery:
+            raise DomainError(f"{est.name} ne propose pas la livraison.")
+        delivery = group.delivery_address
+    elif mode == "delivery":
         from . import transit
         delivery = transit.check_destination(est, data.get("delivery") or {})
     table = (data.get("table_label") or "").strip()[:30]
     if mode == "dine_in" and not table:
         raise DomainError("Indiquez votre table (ou votre nom pour le service).")
-    priced = price_cart(est, data.get("lines") or [], mode, delivery)
+    priced = price_cart(est, data.get("lines") or [], mode, None if group is not None else delivery)
     if priced["subtotal"] < priced["min_order"]:
         raise DomainError(f"Montant minimum de commande : {priced['min_order']} FCFA.")
     quoted = data.get("quoted_fee")
     if mode == "delivery" and quoted not in (None, "") and money(quoted) != priced["delivery_fee"]:
         raise Conflict(f"Les frais de livraison ont changé ({priced['delivery_fee']} FCFA) : vérifiez le total.")
     raw_token = token(24)
-    order = Order(number=next_number("YF"), establishment_id=est.id, customer_user_id=getattr(customer, "id", None),
+    order = Order(number=next_number("YF"), establishment_id=est.id, group_id=getattr(group, "id", None),
+                  customer_user_id=getattr(customer, "id", None),
                   customer_name=name, customer_phone=phone, customer_email=email, tracking_hash=sha256(raw_token),
                   mode=mode, table_label=table, subtotal=priced["subtotal"], service_fee=priced["service_fee"],
                   delivery_fee=priced["delivery_fee"], total=priced["total"], payment_mode=payment_mode,
@@ -322,9 +343,11 @@ def create(est, customer, data, idempotency_key):
          total=order.total)
     _move(order, "received", "system", reason="Commande enregistrée")
     order.received_at = utcnow()
-    if payment_mode == "online":
+    if payment_mode == "online" and group is None:
         from . import payments
         payments.create_order_payment(order, data.get("method"))
+    elif group is not None:
+        order.payment_status = group.payment_status
     from .stats import bump
     bump(est.id, "order_created")
     _staff_notify(order, ("orders.check",), f"Nouvelle commande {order.number}",
@@ -586,8 +609,11 @@ def _route_after_preparation(order):
         _staff_notify(order, ("pickup.handoff",), f"Prête au retrait : {order.number}")
     else:
         from . import transit
-        _move(order, "handoff_to_transit", "system", reason="Demande de livraison transmise à Y-Transit")
-        transit.request_for(order)
+        _move(order, "handoff_to_transit", "system", reason="Livraison en cours de traitement (Y-Transit)")
+        mission = transit.request_for(order)
+        if mission is None:
+            notify_customer(order, f"{order.establishment.name} : votre plat est prêt",
+                            "La livraison partira dès que les autres restaurants de votre panier auront terminé.")
         _staff_notify(order, ("transit.supervise",), f"Livraison demandée : {order.number}")
 
 
@@ -638,6 +664,9 @@ def _complete(order):
              delivery_fee=order.delivery_fee, service_fee=order.service_fee,
              dims={"scope_id": order.establishment_id, "party_id": order.customer_user_id or "",
                    "item_id": order.id, "category": order.mode})
+    if order.group_id:
+        from . import settlement
+        settlement.on_completed(order)
     from .stats import bump
     bump(order.establishment_id, "order_completed")
     notify_customer(order, f"Commande {order.number} : {LABELS[order.status].lower()}",
@@ -647,8 +676,9 @@ def _complete(order):
 # ------------------------------------------------------------------ annulations et incidents (README 2 §13)
 def cancel_by_customer(order, reason, customer_id=None):
     order = lock(order.id)
-    if order.status not in ("received", "availability_check", "awaiting_customer_confirmation", "confirmed"):
-        raise Conflict("La préparation a commencé : contactez l'établissement.")
+    # Annulation libre tant que la caisse n'a pas validé la commande ; ensuite le plat est engagé.
+    if order.status not in ("created", "received", "availability_check", "awaiting_customer_confirmation"):
+        raise Conflict("La caisse a déjà validé votre commande : elle ne peut plus être annulée.")
     if len((reason or "").strip()) < 3:
         raise DomainError("Indiquez un motif.")
     _close_proposals(order, "declined")
@@ -678,7 +708,9 @@ def cancel_by_staff(user, est, order_id, reason):
     if not started:
         _restock_if_committed(order)
     notify_customer(order, f"Commande {order.number} annulée", reason.strip()[:200])
-    if order.payment_status in ("paid", "partially_refunded"):
+    if order.group_id:
+        _refund_if_paid(order, user, reason.strip()[:200])
+    elif order.payment_status in ("paid", "partially_refunded"):
         _staff_notify(order, ("payments.refund",), f"Remboursement à traiter : {order.number}", reason)
     audit(user, "order.cancelled", "order", order.id, reason=reason)
     return order
@@ -705,6 +737,13 @@ def _restock_if_committed(order):
 
 
 def _refund_if_paid(order, actor, reason):
+    if order.group_id:
+        # Panier payé en une fois à la plateforme : remboursement automatique de la part de ce restaurant.
+        from . import checkout, transit
+        checkout.refund_order(order, reason, actor)
+        if order.mode == "delivery":
+            transit.regroup(order.group_id)
+        return
     if order.payment_status not in ("paid", "partially_refunded"):
         from . import payments
         payments.cancel_pending_for_order(order)

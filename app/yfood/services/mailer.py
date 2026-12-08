@@ -52,6 +52,13 @@ def _template(template, lang):
 
 
 def send_email(to, subject, template, lang=None, **context):
+    """Envoi sans échec bloquant : True si le message est parti."""
+    return deliver(to, subject, template, lang, **context)[0]
+
+
+def deliver(to, subject, template, lang=None, **context):
+    """Comme send_email, mais retourne (envoyé, cause) pour avertir la personne à l'origine de l'envoi.
+    cause : "" | "not_configured" | "refused" (adresse rejetée par le serveur) | "error"."""
     cfg = current_app.config
     lang = _recipient_lang(to, lang)
     if lang == "en" and template in SUBJECTS_EN:
@@ -60,7 +67,7 @@ def send_email(to, subject, template, lang=None, **context):
     text = context.get("text") or subject
     if not cfg.get("MAIL_SERVER") or not cfg.get("MAIL_USERNAME") or not cfg.get("MAIL_PASSWORD") or cfg.get("TESTING"):
         _dev_log("EMAIL", to, subject, context.get("link") or text)
-        return False
+        return False, "not_configured"
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = cfg.get("MAIL_DEFAULT_SENDER") or cfg["MAIL_USERNAME"]
@@ -78,10 +85,13 @@ def send_email(to, subject, template, lang=None, **context):
                     s.starttls(context=ssl.create_default_context())
                 s.login(cfg["MAIL_USERNAME"], cfg["MAIL_PASSWORD"])
                 s.send_message(msg)
-        return True
+        return True, ""
+    except (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused) as exc:
+        log.error("Adresse refusée par le serveur de messagerie (%s) : %s", to, exc)
+        return False, "refused"
     except Exception as exc:  # l'échec d'envoi ne doit pas casser l'opération métier
         log.error("Échec d'envoi email à %s : %s", to, exc)
-        return False
+        return False, "error"
 
 
 def send_sms(phone, text):

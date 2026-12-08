@@ -1,4 +1,9 @@
-"""Envoi d'un code de vérification par WhatsApp (API officielle WhatsApp Business « Cloud API » de Meta).
+"""Messages WhatsApp (API officielle WhatsApp Business « Cloud API » de Meta) : codes de vérification et
+notifications (commande payée, prête, livreur en route, validation d'une fiche…).
+
+Notifications : modèle (« template ») de catégorie UTILITAIRE validé par Meta, envoyé par ``send_template`` avec
+ses paramètres de corps (ex. modèle « notification » : {{1}} titre, {{2}} détail, {{3}} lien). Seuls les
+destinataires ayant accepté WhatsApp sont contactés (choix du projet appelant).
 
 Le message est un modèle (« template ») de catégorie AUTHENTIFICATION, validé par Meta, avec un paramètre : le code
 (et, pour un modèle à bouton « Copier le code », le même code en paramètre du bouton). Le serveur appelle Meta ; il n'a
@@ -70,6 +75,23 @@ def payload(cfg, phone, code):
                          "components": components}}
 
 
+def template_payload(cfg, phone, template, params=(), language=None):
+    """Message modèle quelconque : paramètres texte du corps, dans l'ordre ({{1}}, {{2}}…)."""
+    to = international(phone, str(_get(cfg, "WHATSAPP_DEFAULT_COUNTRY", "221")))
+    clean = [re.sub(r"\s+", " ", str(p or "-")).strip()[:1000] or "-" for p in params]
+    components = [{"type": "body", "parameters": [{"type": "text", "text": p} for p in clean]}] if clean else []
+    return {"messaging_product": "whatsapp", "recipient_type": "individual", "to": to, "type": "template",
+            "template": {"name": template, "language": {"code": language or _get(cfg, "WHATSAPP_TEMPLATE_LANG", "fr")},
+                         "components": components}}
+
+
+def send_template(cfg, phone, template, params=(), timeout=15):
+    """Envoie un message modèle (notification). True si Meta l'a accepté ; False sinon (jamais d'exception)."""
+    if not configured(cfg) or not _SAFE.match(template or ""):
+        return False
+    return _post(cfg, template_payload(cfg, phone, template, params), phone, "notification", timeout)
+
+
 def send_code(cfg, phone, code, timeout=15):
     """Envoie le code. Retourne True si Meta a accepté le message ; False sinon (jamais d'exception)."""
     if not configured(cfg):
@@ -77,12 +99,15 @@ def send_code(cfg, phone, code, timeout=15):
     if not re.fullmatch(r"\d{4,10}", code or ""):
         log.error("WhatsApp : code de vérification mal formé, envoi annulé.")
         return False
+    return _post(cfg, payload(cfg, phone, code), phone, "code", timeout)
+
+
+def _post(cfg, body, phone, what, timeout):
     version = _get(cfg, "WHATSAPP_API_VERSION", "v23.0")
     number_id = _get(cfg, "WHATSAPP_PHONE_NUMBER_ID")
     if not _SAFE.match(version) or not _SAFE.match(number_id):
         log.error("WhatsApp : configuration invalide (version d'API ou identifiant du numéro).")
         return False
-    body = payload(cfg, phone, code)
     if len(body["to"]) < 8:
         log.error("WhatsApp : numéro invalide (%s).", mask(phone))
         return False
@@ -94,7 +119,7 @@ def send_code(cfg, phone, code, timeout=15):
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (hôte fixe, HTTPS)
             data = json.loads(resp.read() or b"{}")
         if data.get("messages"):
-            log.info("WhatsApp : code envoyé à %s.", mask(phone))
+            log.info("WhatsApp : %s envoyé à %s.", what, mask(phone))
             return True
         log.error("WhatsApp : réponse inattendue pour %s.", mask(phone))
     except urllib.error.HTTPError as exc:

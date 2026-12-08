@@ -32,7 +32,7 @@
     {% for m, entries in menus %}
     <div class="menu-of-day" style="margin-top:1rem">
       <div class="row between"><h2 style="margin:0"><i class="fa-solid fa-calendar-day" style="color:var(--mango)"></i> {{ m.title }}</h2>
-        <span class="small muted">{% if m.available_from %}{{ m.available_from }}–{{ m.available_until }} · {% endif %}jusqu'au {{ m.end_date.strftime('%d/%m') }}</span></div>
+        <span class="small muted">{% if m.available_from %}{{ m.available_from }}–{{ m.available_until }} · {% endif %}{% if m.end_date %}jusqu'au {{ m.end_date.strftime('%d/%m') }}{% endif %}</span></div>
       {% if m.note %}<p class="small muted">{{ m.note }}</p>{% endif %}
       <div class="dish-list" style="margin-top:.8rem">{% for e, it in entries %}{{ dish(it, e, m) }}{% endfor %}</div>
     </div>

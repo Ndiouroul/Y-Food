@@ -67,8 +67,9 @@ def signup():
     pro_intent = request.values.get("pro") == "1"
     if request.method == "POST":
         auth_limiter.check(f"signup:{client_ip()}")
-        identity.start_signup(request.form.get("email"), request.form.get("pseudo"), base_url(), pro_intent)
-        return render_template("auth/check_email.html", signup=True)
+        res = identity.start_signup(request.form.get("email"), request.form.get("pseudo"), base_url(), pro_intent)
+        return render_template("auth/check_email.html", signup=True, email=res["user"].email, sent=res["sent"],
+                               failure=identity.SEND_FAILURES.get(res["reason"], ""), resent=res["resent"])
     return render_template("auth/signup.html", pro=pro_intent)
 
 

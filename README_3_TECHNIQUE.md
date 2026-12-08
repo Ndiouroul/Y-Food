@@ -2,16 +2,20 @@
 
 ## README 3 --- Architecture technique et infrastructure
 
-**Version :** 1.0 --- Architecture technique initiale\
+**Version :** 2.0 --- API et front-end séparés, paiements centralisés\
 **Projet :** Y-Food\
-**Backend :** Python / Flask\
+**API :** Python / Flask (`yfood-api`, /api/v1, jetons Bearer)\
+**Front-end :** Vue 3 + Vite, PWA (`yfood-frontend`, nginx) ; application mobile : Y-Mobile (Capacitor)\
 **Infrastructure :** Docker Compose\
 **Bases :** PostgreSQL, ArangoDB\
 **Stockage :** SeaweedFS\
 **Événements :** Redpanda\
 **Cache :** Redis\
-**Traitements :** Processing Workers\
-**IA :** service GPU indépendant / Workshop Cloud\
+**Traitements :** worker Y-Food (`yfood-worker`)\
+**Validation et conversation :** Y-GPU (serveur GPU Cons) — aucun modèle dans Y-Food\
+**Paiements :** PayDunya (centralisés), mode simulation pour les essais\
+**Cartes :** OpenStreetMap (Leaflet) ; distances par OSRM côté Y-Transit\
+**Notifications :** messagerie interne, email, WhatsApp (API Cloud de Meta)\
 **Livraison :** intégration API avec Y-Transit
 
 ------------------------------------------------------------------------
@@ -31,16 +35,19 @@ spécialisés.
 
 Composants principaux :
 
--   Applications clientes web et mobiles.
--   Backend Flask `yfood-backend`.
+-   Front-end `yfood-frontend` (Vue, PWA) : affichage uniquement, aucune logique métier ; relaie `/api` et
+    `/media` vers l'API. L'application mobile (Y-Mobile, Capacitor) embarque le même front-end et appelle
+    l'API en HTTPS (origines autorisées : `CORS_ORIGINS`).
+-   API Flask `yfood-api` : toute la logique.
 -   PostgreSQL `yfood-postgres`.
 -   ArangoDB `yfood-arangodb`.
 -   SeaweedFS `yfood-seaweedfs`.
 -   Redpanda `yfood-redpanda`.
 -   Redis `yfood-redis`.
--   Processing Workers `yfood-processing`.
--   Service de validation alimentaire, raccordé au service GPU
-    indépendant.
+-   Worker `yfood-worker` (validation Y-GPU, missions Y-Transit, reversements, copies WhatsApp, menus,
+    réservations, sauvegardes, graphe).
+-   Service comptable séparé `yfood-accounting` (+ worker), avec sa propre base.
+-   Y-GPU (projet GPUServeur, réseau `opencore-ygpu`) : validation des fiches et conversation.
 -   Prometheus `yfood-prometheus`.
 -   Grafana, prévu pour la visualisation.
 -   Adaptateur d'intégration Y-Transit dans le backend ou dans un module
@@ -69,7 +76,7 @@ Le backend valide toutes les actions sensibles. Une application cliente
 ne peut pas décider seule qu'une commande est confirmée, préparée ou
 livrée.
 
-Les traitements longs, tels que validation IA, rapports, notifications
+Les traitements longs, tels que validation Y-GPU, rapports, notifications
 et réconciliation, sont délégués aux workers.
 
 # 4. PostgreSQL --- source transactionnelle
@@ -167,67 +174,36 @@ temporaire des files d'affichage. - Cache de configuration.
 Redis n'est jamais la source de vérité. Une réservation ou un verrou
 doit avoir une stratégie d'expiration et un mécanisme de réconciliation.
 
-# 9. Processing Workers
+# 9. Worker Y-Food
 
-**Nom proposé :** `yfood-processing`
+**Conteneur :** `yfood-worker` (`python -m yfood.worker`, cycle de `WORKER_INTERVAL_SECONDS`).
 
-Les workers consomment les événements Redpanda et exécutent les tâches
-asynchrones.
+Chaque étape est indépendante (une erreur n'arrête pas les suivantes) : expiration des réservations et des
+propositions, alertes de commandes non confirmées, publication des menus, **validation Y-GPU** des plats
+(`services/validation.py`) et des autres éléments (`services/reviews.py` / `socle/autoreview.py`),
+**transmission et réconciliation des missions Y-Transit** (`services/transit.py`), **reversements**
+(`services/settlement.py`), **copies WhatsApp** des notifications, relais de l'outbox vers Redpanda,
+sauvegardes, projection du graphe ArangoDB. Tâches quotidiennes : abonnements, nettoyage, contrôle des
+sauvegardes comptables.
 
-Modules proposés :
+# 10. Validation par Y-GPU
 
-``` text
-processing/
-├── workers/
-│   ├── ai_food_validation/
-│   ├── menu_publication/
-│   ├── availability/
-│   ├── order_notifications/
-│   ├── order_reconciliation/
-│   ├── transit_integration/
-│   ├── payments/
-│   ├── accounting/
-│   ├── inventory/
-│   ├── supplier_operations/
-│   ├── analytics/
-│   ├── archives/
-│   └── reports/
-└── tests/
-```
+Y-Food ne contient ni modèle, ni inférence, ni entraînement, ni prompt, ni moteur de repli. Il n'utilise Y-GPU
+que pour deux choses : la **validation** des éléments créés ou modifiés et la **conversation** (page de discussion
+relayée vers le modèle dédié à Y-Food dans Y-GPU).
 
-Responsabilités : - Préparer et transmettre les demandes de validation
-IA. - Traiter les résultats de validation. - Programmer la publication
-et l'expiration des menus. - Envoyer les notifications. - Réconcilier
-les commandes et les états externes. - Relancer de façon sûre les
-transmissions Y-Transit. - Calculer les rapports et statistiques. -
-Effectuer les clôtures et traitements comptables. - Gérer les archives.
+Client : `socle/ygpu_client.py` (`POST /validation/requests`, `GET /validation/requests/<id>`), rappel signé
+(`POST /api/v1/ygpu/callback`, en-têtes `X-YGPU-Timestamp` / `X-YGPU-Signature`). Les photos sont transmises
+par liens signés expirants (`/media/t/<clé>?exp=…&sig=…`, `socle/medialink.py`).
 
-Les modules pourront être séparés dans des conteneurs dédiés lorsque la
-charge le justifiera.
+Entrées : textes de la fiche, liens des images, catégorie, contexte du vendeur, description du site
+(alimentation ; contenu interdit aux mineurs refusé). Sorties : `accepted` | `rejected` | `review_required`,
+motifs, constats ; un constat CRITIQUE vaut refus.
 
-# 10. Service de validation alimentaire et infrastructure GPU
-
-La validation IA doit être indépendante du backend Y-Food et appeler un
-service d'inférence spécialisé.
-
-Entrées possibles : - Image ou références d'images. - Nom de
-l'article. - Description. - Catégorie sélectionnée. - Type
-d'établissement ou de fournisseur. - Variantes et informations de
-contexte nécessaires.
-
-Sorties structurées attendues : - Décision : acceptation, refus ou revue
-humaine. - Score ou niveau de confiance. - Vérification de la nature
-alimentaire. - Cohérence image/nom/description/catégorie. - Cohérence
-avec le contexte du vendeur. - Motifs et éléments à corriger. - Version
-du modèle et identifiant de traitement.
-
-L'IA ne doit pas prétendre certifier l'hygiène, la fraîcheur, l'origine
-ou la sécurité sanitaire sur la seule base d'une photographie et d'une
-description.
-
-Le service GPU reste externe et indépendant. Y-Food envoie des tâches,
-reçoit des résultats et comptabilise la consommation selon le modèle de
-facturation retenu.
+Effets : accepté → activé / publié ; refusé → créateur avisé des corrections ; indécis → « dashwood » avisé
+(`/admin/a-trancher`) ; indisponible → nouvel essai espacé, dashwood avisé au-delà de
+`validation.escalate_after_attempts`. Une fiche sans photo est refusée sans appel (`validation.require_image`).
+La validation n'est pas facturée par Y-Food (facturation et contribution GPU : GPUServeur).
 
 # 11. Intégration technique Y-Transit
 
@@ -268,7 +244,7 @@ Aucun endpoint non confirmé ne doit être codé comme s'il existait déjà.
 
 Prometheus collecte : - CPU, mémoire et disque. - Santé des
 conteneurs. - Requêtes HTTP et latences. - Erreurs backend. - Profondeur
-et ancienneté des files. - Durée des validations IA. - Temps de
+et ancienneté des files. - Durée des validations Y-GPU. - Temps de
 traitement des commandes. - Échecs et latence d'intégration Y-Transit. -
 État des bases et du stockage.
 
@@ -288,58 +264,34 @@ restauration sont obligatoires.
 
 # 15. Organisation du dépôt
 
-Arborescence indicative :
-
 ``` text
 Y-Food/
-├── README.md
-├── docker-compose.yml
-├── .env.example
-├── .gitignore
-├── backend/
-│   ├── Dockerfile
-│   ├── requirements.txt
-│   ├── app/
-│   │   ├── api/
-│   │   ├── core/
-│   │   ├── models/
-│   │   ├── repositories/
-│   │   ├── services/
-│   │   ├── security/
-│   │   ├── integrations/
-│   │   │   └── y_transit/
-│   │   └── config/
+├── docker-compose.yml        # yfood-api, yfood-frontend, yfood-worker, comptabilité, données
+├── dockerfiles/Dockerfile.app
+├── requirements/             # app.txt, dev.txt
+├── app/                      # API (Python)
+│   ├── yfood/
+│   │   ├── web/v1.py         # API applicative /api/v1 (front-end, mobile)
+│   │   ├── web/api.py        # webhooks, appareils locaux, santé, métriques, rappel Y-GPU
+│   │   ├── web/{public,pro,admin,auth}.py  # anciennes pages serveur (retirées au fur et à mesure)
+│   │   ├── services/         # logique métier (checkout, paygate, settlement, transit, validation…)
+│   │   ├── accounting/       # service comptable indépendant
+│   │   └── socle/            # code commun Cons (copié par socle/sync.sh, ne pas modifier ici)
 │   └── tests/
-├── processing/
-│   ├── Dockerfile
-│   ├── requirements.txt
-│   ├── workers/
-│   └── tests/
-├── infrastructure/
-│   ├── postgres/
-│   ├── arangodb/
-│   ├── seaweedfs/
-│   ├── redpanda/
-│   ├── redis/
-│   └── prometheus/
-├── scripts/
-│   ├── backup/
-│   ├── restore/
-│   └── maintenance/
-└── docs/
-    ├── functional/
-    ├── operational/
-    ├── technical/
-    └── integrations/
-        └── y-transit/
+├── frontend/                 # front-end Vue (Vite), PWA, nginx
+│   ├── src/{views,components}/
+│   ├── nginx.conf, Dockerfile
+│   └── package.json, package-lock.json
+└── monitoring/
 ```
 
 # 16. Variables d'environnement
 
-`.env.example` documente les variables nécessaires : - Flask et
-sécurité. - PostgreSQL. - ArangoDB. - SeaweedFS. - Redpanda. - Redis. -
-Service GPU / validation IA. - API Y-Transit. - Paiement. - Email et
-SMS. - Prometheus.
+`.env.example` documente les variables nécessaires : Flask et sécurité, PostgreSQL, ArangoDB, SeaweedFS,
+Redpanda, Redis, Y-GPU (`YGPU_*`), Y-Transit (`YTRANSIT_*`, dont `YTRANSIT_PAYOUT_ACCOUNT`), paiements
+(`PAYMENT_PROVIDER`, `PAYDUNYA_MODE`, `PAYDUNYA_MASTER_KEY`, `PAYDUNYA_PRIVATE_KEY`, `PAYDUNYA_TOKEN`),
+front-end (`FRONTEND_BASE_URL`, `CORS_ORIGINS`, `API_TOKEN_TTL_DAYS`), Google (`GOOGLE_CLIENT_IDS`), WhatsApp
+(`WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_NOTIFY_TEMPLATE`), email et SMS, Prometheus.
 
 Le vrai `.env` ne doit jamais être commité.
 
@@ -367,7 +319,7 @@ supervision renforcées. - Plusieurs services GPU.
 6.  Les workers exécutent les traitements asynchrones.
 7.  Le backend contrôle les transitions métier.
 8.  Les opérations financières et les commandes sont idempotentes.
-9.  Les résultats IA sont liés à une version précise de fiche.
+9.  Les verdicts de Y-GPU sont liés à une version précise de fiche.
 10. Y-Transit reste propriétaire de la sélection et de l'exécution des
     livraisons.
 11. Les données historiques ne sont pas supprimées par une simple
@@ -379,6 +331,39 @@ Y-Food reprend un socle technique modulaire proche de Y-Shops, tout en
 introduisant les entités et flux propres aux activités alimentaires.
 L'intégration Y-Transit est isolée dans un adaptateur afin de préserver
 l'indépendance des deux projets et de permettre leur évolution séparée.
+
+# Annexe — API /api/v1 et front-end séparé (refonte v2, 2026-12)
+
+`yfood-api` porte toute la logique ; `yfood-frontend` n'affiche que ce que l'API renvoie. Authentification :
+`POST /api/v1/auth/google` (jeton d'identité Google vérifié : audience `GOOGLE_CLIENT_IDS`, émetteur,
+expiration, email vérifié) ou `POST /auth/login` (identifiant du personnel) → jeton `yfu_…` révocable (une
+connexion = un appareil, `login_sessions`). Enveloppe : `{success, code, message, data, error, request_id}`.
+
+| Domaine | Routes principales |
+|---|---|
+| Profil | `GET/PATCH /me`, `POST /me/avatar`, `GET /me/notifications`, `POST /me/notifications/read` |
+| Catalogue | `GET /catalog` (plats du jour de tous les restaurants), `GET /establishments`, `GET /establishments/<slug>`, `GET /referentials` |
+| Panier | `POST /checkout/quote`, `POST /checkout` (en-tête `Idempotency-Key`), `GET /checkouts/<n°>?t=…`, `GET /me/checkouts`, `POST /orders/<n°>/cancel` |
+| Paiement | `POST /webhooks/paydunya` (IPN vérifiée puis relecture de la facture), `GET/POST /payments/simulate/<jeton>` (simulation uniquement) |
+| Pro | `GET /pro`, `POST /pro/structures`, `PATCH /pro/structures/<id>`, `POST /pro/establishments`, `…/<id>/{location,hours,modes,publish}` |
+| Plats et menus | `GET/POST /pro/establishments/<id>/items`, `…/menus`, `PUT …/menus/<m>/entries`, `POST …/menus/<m>/publish` |
+| Personnel | `GET/POST /pro/team`, `POST /pro/team/<m>/approve`, `POST /pro/team/<m>/status` |
+| Postes | `GET /pro/establishments/<id>/orders?board=caisse|cuisine|service|retrait|livraison`, `POST …/orders/<o>/<action>` |
+| Comptabilité | `GET …/accounting`, `GET/POST …/purchases`, `POST …/purchases/<p>/<action>`, `POST …/expenses`, `POST …/suppliers` |
+| Administrateur | `GET /admin/to-decide`, `POST /admin/decide` |
+
+Médias : chemins relatifs `/media/…` (le front-end web les relaie ; l'application mobile les préfixe de
+l'adresse de l'API) ; images non publiques montrées à leur propriétaire par lien signé d'une heure.
+
+Paiements centralisés : `services/checkout.py` (devis signé 15 min, panier → une commande par restaurant, un
+paiement), `services/paygate.py` (PayDunya / simulation), `services/settlement.py` (répartition à la remise,
+reversements groupés, remboursements). Comptes ajoutés : 4675 (dû par la plateforme à l'établissement), 4676,
+5217, 7063, 7064 (livres de la plateforme, `scope_id = "platform"`).
+
+Livraison : la demande à Y-Transit est enregistrée quand le plat est prêt (« livraison en cours de
+traitement ») et transmise par le worker ; un panier multi-restaurants donne **une** mission avec plusieurs
+points de collecte (`pickups`, chacun avec ses plats, photos, descriptions, quantités) et la destination
+(épingle, repère, destinataire).
 
 # Annexe — Pile de données et préparation de la version 2
 

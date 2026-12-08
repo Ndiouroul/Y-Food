@@ -7,4 +7,4 @@ scrape_configs:
     authorization:
       credentials_file: /etc/prometheus/token   # jeton YFOOD_SERVICE_TOKEN (fichier monté à part, jamais versionné)
     static_configs:
-      - targets: ["yfood-web:8000"]
+      - targets: ["yfood-api:8000"]

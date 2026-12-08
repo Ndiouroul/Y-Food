@@ -65,6 +65,10 @@ def tick():
     from . import reviews
     _step(report, "ai_reviews", reviews.process)
     _step(report, "transit", transit.process_pending)
+    from . import settlement
+    _step(report, "payouts", settlement.run)
+    from .common import send_whatsapp_pending
+    _step(report, "whatsapp", send_whatsapp_pending)
     try:
         from . import relay
         _step(report, "relay", relay.publish_pending)
@@ -80,7 +84,6 @@ def tick():
     if run:
         daily = {}
         _step(daily, "subscriptions", accounts.expire_subscriptions)
-        _step(daily, "ai_statements", validation.monthly_statements)
         _step(daily, "payments_cleaned", cleanup_payments)
         _step(daily, "accounting_backups", platform.check_accounting_backups)
         _step(daily, "api_logs_purged", lambda: Session.execute(delete(ApiRequestLog).where(

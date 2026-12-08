@@ -16,10 +16,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from ..db import Session, lock_row
-from ..models import BusinessAccount, Order, Payment, Refund, Subscription, TransitMission
+from ..models import Order, Payment, Refund, Subscription, TransitMission
 from ..utils import Conflict, DomainError, Forbidden, NotFound, money, new_id, utcnow
 from . import access
-from .common import audit, emit, next_number, notify
+from .common import audit, emit, next_number
 
 METHODS = {"wave": "Wave", "orange_money": "Orange Money", "cash": "Espèces", "card": "Carte bancaire",
            "cod": "Paiement à la livraison (Y-Transit)", "bank": "Virement"}
@@ -109,12 +109,6 @@ def _confirm(pay, source, actor=None, provider_reference=None):
     elif pay.purpose == "subscription":
         from .accounts import activate_subscription
         activate_subscription(Session.get(Subscription, pay.purpose_id), pay)
-    elif pay.purpose == "ai_statement":
-        emit("ai.statement.paid", pay.id, amount=pay.amount, method=pay.method, reference=pay.reference,
-             dims={"scope_id": "platform", "party_id": pay.account_id, "item_id": pay.purpose_id,
-                   "category": "ai"})
-        notify(Session.get(BusinessAccount, pay.account_id).owner_user_id, "billing", "Relevé IA réglé",
-               f"{pay.amount} FCFA", link="/pro/compte")
     audit(actor, "payment.confirmed", "payment", pay.id, after={"source": source, "amount": str(pay.amount)})
     return pay
 
@@ -272,25 +266,10 @@ def create_platform_payment(user, account, purpose, purpose_id, amount, method, 
     return pay
 
 
-def pay_ai_statement(user, account, period, method):
-    from . import validation
-    access.require(account.owner_user_id == user.id, "Seul le titulaire du compte règle les relevés.")
-    st = validation.statement(account, period)
-    if st["paid"] or st["total"] <= 0:
-        raise Conflict("Rien à régler pour cette période.")
-    if period >= utcnow().strftime("%Y-%m"):
-        raise DomainError("Le relevé du mois en cours se règle à sa clôture.")
-    key = f"{account.id}:{period}"
-    if Session.scalar(select(Payment.id).where(Payment.purpose == "ai_statement", Payment.purpose_id == key,
-                                               Payment.status == "pending")):
-        raise Conflict("Un paiement est déjà en attente pour ce relevé.")
-    return create_platform_payment(user, account, "ai_statement", key, st["total"], method)
-
-
 def confirm_platform_payment(actor, payment_id, provider_reference):
     access.require(access.can_finance(actor), "Réservé à la comptabilité Y-Food.")
     pay = Session.get(Payment, payment_id or "")
-    if not pay or pay.purpose not in ("subscription", "ai_statement"):
+    if not pay or pay.purpose != "subscription":
         raise NotFound("Paiement introuvable.")
     if pay.payer_user_id == actor.id:
         raise Forbidden("Vous ne pouvez pas confirmer votre propre paiement.")
@@ -301,7 +280,7 @@ def confirm_platform_payment(actor, payment_id, provider_reference):
 
 
 def platform_pending():
-    return Session.scalars(select(Payment).where(Payment.purpose.in_(("subscription", "ai_statement")),
+    return Session.scalars(select(Payment).where(Payment.purpose == "subscription",
                                                  Payment.status == "pending").order_by(Payment.created_at)).all()
 
 

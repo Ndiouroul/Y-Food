@@ -1,8 +1,8 @@
 {% extends "layouts/dashboard.html" %}
 {% from "partials/macros.html" import csrf, page_head, badge, empty %}
-{% block title %}Validations IA{% endblock %}
+{% block title %}Plats à trancher{% endblock %}
 {% block main %}
-{% call page_head('Validations alimentaires à revoir', 'Score intermédiaire ou moteur indisponible : décision humaine motivée') %}{% endcall %}
+{% call page_head('Validations alimentaires à revoir', 'Y-GPU n’a pas su trancher : décision de l’administrateur système, motivée') %}{% endcall %}
 {% if queue %}<div class="board">{% for j in queue %}{% set it = items[j.id] %}<div class="ticket">
   <div class="row between"><h3>{{ it.name }}</h3><span class="badge amber">score {{ '%.2f' % j.score if j.score is not none else '—' }}</span></div>
   <div class="small muted">{{ categories[it.category_code].name if it.category_code in categories else it.category_code }} · {{ it.price | fcfa }} · v{{ j.item_version }} · {{ j.engine }}</div>

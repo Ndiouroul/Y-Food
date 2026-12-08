@@ -78,32 +78,114 @@ def _member(est, member_id):
     return m
 
 
-def invite(user, est, email, ws_ids, base_url):
+def invite(user, est, email, ws_ids, base_url, delivery=None):
+    """Ajout d'un membre. `delivery` (dict) reçoit le résultat de l'envoi de l'invitation par e-mail."""
     access.require_perm(user, est, "staff.manage")
     posts = [_ws(est, w) for w in ws_ids]
     if not posts:
         raise DomainError("Affectez au moins un poste.")
-    target = identity.invite_user(email, base_url, f"Équipe {est.name}")
-    if target.id == est.account.owner_user_id:
-        raise DomainError("Le titulaire du compte dispose déjà de toutes les permissions.")
+    from .emails import check_address
+    address = check_address(email, "Email de la personne")
+    if address == (user.email or "").lower():
+        raise DomainError("C'est votre propre adresse : vous ne pouvez pas vous ajouter vous-même.")
+    known = identity.user_by_login(address)
+    if known and known.id == est.account.owner_user_id:
+        raise DomainError(f"{address} est l'adresse du propriétaire, qui dispose déjà de toutes les permissions.")
+    if known:
+        existing = Session.scalar(select(StaffMember).where(StaffMember.establishment_id == est.id,
+                                                            StaffMember.user_id == known.id))
+        if existing and existing.status == "active":
+            raise Conflict(f"L'adresse {address} est déjà utilisée par un membre de l'équipe de {est.name}.")
+        if existing and existing.status == "pending_approval":
+            raise Conflict(f"L'adresse {address} est déjà invitée à {est.name} : elle attend l'accord du propriétaire.")
+        if existing and existing.status == "disabled":
+            raise Conflict(f"L'adresse {address} appartient à un membre désactivé de {est.name} : "
+                           "utilisez « Réactiver » dans la liste du personnel.")
+    delivery = {} if delivery is None else delivery
+    target = identity.invite_user(address, base_url, f"Équipe {est.name}", delivery=delivery)
     member = Session.scalar(select(StaffMember).where(StaffMember.establishment_id == est.id,
                                                       StaffMember.user_id == target.id))
-    if member and member.status == "active":
-        raise Conflict("Cette personne fait déjà partie de l'équipe.")
-    accounts.check_capacity(est.account, "staff")
+    accounts.check_capacity(est, "staff")
+    # Ajout par le propriétaire : actif tout de suite. Ajout par un gérant : inactif jusqu'à l'accord du
+    # propriétaire (avisé dans la messagerie interne et sur WhatsApp).
+    by_owner = user.id == est.account.owner_user_id
+    status = "active" if by_owner else "pending_approval"
     if member:
-        member.status = "active"
+        member.status, member.invited_by_id = status, user.id
     else:
-        member = StaffMember(establishment_id=est.id, user_id=target.id, invited_by_id=user.id)
+        member = StaffMember(establishment_id=est.id, user_id=target.id, invited_by_id=user.id, status=status)
         Session.add(member)
         Session.flush()
+    if by_owner:
+        member.approved_by_id, member.approved_at = user.id, utcnow()
     for ws in posts:
         Session.add(StaffPost(member_id=member.id, workstation_id=ws.id, assigned_by_id=user.id))
-    notify(target.id, "account", f"Vous rejoignez l'équipe de {est.name}",
-           ", ".join(w.name for w in posts), link=f"/pro/{est.id}/", email=True)
-    audit(user, "staff.invited", "staff_member", member.id, after={"posts": ",".join(w.code for w in posts)})
+    roles = ", ".join(w.name for w in posts)
+    if by_owner:
+        notify(target.id, "account", f"Vous rejoignez l'équipe de {est.name}", roles, link=f"/pro/postes/{est.id}",
+               email=True, whatsapp=True)
+    else:
+        notify(est.account.owner_user_id, "account", f"Personnel à approuver : {est.name}",
+               f"{user.display_name} a ajouté {target.email} ({roles}). Approuvez ou refusez dans Personnel.",
+               link="/pro/personnel", whatsapp=True)
+    if delivery.get("new_account") and not delivery.get("sent"):
+        why = ("l'envoi d'e-mails n'est pas encore configuré sur Y-Food" if delivery.get("reason") == "not_configured"
+               else "le serveur de messagerie n'a pas pu le transmettre")
+        notify(user.id, "account", f"Invitation non envoyée à {target.email}",
+               f"Le membre est bien ajouté à {est.name}, mais l'e-mail d'invitation n'est pas parti ({why}). "
+               "Transmettez-lui le lien de connexion Y-Food vous-même.", link="/pro/personnel")
+    audit(user, "staff.invited", "staff_member", member.id,
+          after={"posts": ",".join(w.code for w in posts), "status": status})
     Session.flush()
     return member
+
+
+def approve(user, est, member_id, approved, note=""):
+    """Décision du propriétaire sur un membre ajouté par un gérant."""
+    access.require(user.id == est.account.owner_user_id, "Seul le propriétaire approuve le personnel.")
+    member = _member(est, member_id)
+    if member.status != "pending_approval":
+        raise Conflict("Ce membre n'attend pas d'approbation.")
+    if approved:
+        accounts.check_capacity(est, "staff", extra=1)
+        member.status, member.approved_by_id, member.approved_at = "active", user.id, utcnow()
+        notify(member.user_id, "account", f"Vous rejoignez l'équipe de {est.name}",
+               ", ".join(p.workstation.name for p in member.posts), link=f"/pro/postes/{est.id}", email=True,
+               whatsapp=True)
+    else:
+        member.status = "disabled"
+        for p in member.posts:
+            p.removed_at = utcnow()
+    if member.invited_by_id and member.invited_by_id != user.id:
+        notify(member.invited_by_id, "account",
+               f"{member.user.email} {'approuvé' if approved else 'refusé'} par le propriétaire",
+               (note or "")[:200], link="/pro/personnel")
+    audit(user, "staff.approved" if approved else "staff.refused", "staff_member", member.id, reason=note)
+    return member
+
+
+def pending_approvals(owner):
+    """Membres en attente d'approbation dans tous les établissements du propriétaire."""
+    from ..models import BusinessAccount, Establishment
+    return Session.scalars(select(StaffMember).join(Establishment, Establishment.id == StaffMember.establishment_id)
+                           .join(BusinessAccount, BusinessAccount.id == Establishment.account_id)
+                           .where(BusinessAccount.owner_user_id == owner.id,
+                                  StaffMember.status == "pending_approval")).all()
+
+
+def team(owner):
+    """Tableau « Personnel » du propriétaire : une ligne par personne et par restaurant (rôle, nom, téléphone,
+    restaurant, état). Une même personne peut travailler dans plusieurs restaurants."""
+    from ..models import BusinessAccount, Establishment
+    rows = Session.execute(select(StaffMember, Establishment).join(Establishment, Establishment.id ==
+                                                                   StaffMember.establishment_id)
+                           .join(BusinessAccount, BusinessAccount.id == Establishment.account_id)
+                           .where(BusinessAccount.owner_user_id == owner.id)
+                           .order_by(Establishment.name, StaffMember.created_at)).all()
+    return [{"id": m.id, "establishment_id": e.id, "establishment": e.name, "user_id": m.user_id,
+             "name": m.user.display_name, "email": m.user.email, "phone": m.user.phone, "status": m.status,
+             "roles": [p.workstation.name for p in m.posts], "role_codes": [p.workstation.code for p in m.posts]}
+            for m, e in rows]
 
 
 def set_posts(user, est, member_id, ws_ids):
@@ -133,8 +215,10 @@ def set_member_status(user, est, member_id, status):
     member = _member(est, member_id)
     if member.user_id == user.id:
         raise DomainError("Vous ne pouvez pas modifier votre propre accès.")
+    if status == "active" and member.status == "pending_approval":
+        raise Conflict("Ce membre attend l'approbation du propriétaire.")
     if status == "active":
-        accounts.check_capacity(est.account, "staff", extra=0 if member.status == "active" else 1)
+        accounts.check_capacity(est, "staff", extra=0 if member.status == "active" else 1)
     member.status = status
     audit(user, f"staff.{status}", "staff_member", member.id)
     return member

@@ -61,39 +61,69 @@ def get_token(raw, purpose):
 
 
 def _send_link(user, raw, base_url, subject, intro, pro_intent=False):
+    """Retourne (envoyé, cause) — voir mailer.deliver."""
     link = f"{base_url}/activation/{raw}" + ("?pro=1" if pro_intent else "")
-    mailer.send_email(user.email, subject, "activation", link=link, role=intro, text=f"{subject} : {link}")
+    return mailer.deliver(user.email, subject, "activation", link=link, role=intro, text=f"{subject} : {link}")
 
 
 # ------------------------------------------------------------------ inscription
+SEND_FAILURES = {"not_configured": "l'envoi d'e-mails n'est pas encore configuré sur Y-Food",
+                 "error": "le serveur de messagerie n'a pas pu le transmettre pour le moment"}
+
+
 def start_signup(email, pseudo, base_url, pro_intent=False):
     """Inscription d'une personne (client par défaut) : pseudo + email, puis lien de validation où elle complète
-    son inscription. Une structure professionnelle (restaurant, fast-food…) se crée ensuite depuis le compte, autant
-    de fois que nécessaire. Ne révèle jamais si l'email existe déjà."""
-    email = clean_email(email)
+    son inscription. Une structure professionnelle (restaurant, fast-food…) se crée ensuite depuis le compte.
+
+    La personne est toujours avertie de ce qui se passe : adresse non acceptable (cause exacte), adresse déjà
+    utilisée par un compte, ou lien non envoyé. Retourne {"user", "created", "sent", "reason", "resent"}."""
+    from .emails import check_address
+    email = check_address(email, "Adresse e-mail")
     pseudo = (pseudo or "").strip()
     if not PSEUDO_RE.match(pseudo):
         raise DomainError("Pseudo : 3 à 30 caractères (lettres, chiffres, . _ -).")
     existing = user_by_login(email)
     if existing:
-        if existing.state == "pending_activation":
-            raw = issue_token(existing, "activation")
-            _send_link(existing, raw, base_url, "Finalisez votre inscription Y-Food", "Compte Y-Food", pro_intent)
-        return existing, False
+        if existing.is_system or existing.state in ("disabled", "closed", "suspended"):
+            raise Conflict(f"L'adresse {email} est déjà utilisée par un compte qui n'est pas actif. "
+                           "Contactez le support Y-Food.")
+        if existing.state != "pending_activation":
+            raise Conflict(f"L'adresse {email} est déjà utilisée par un compte Y-Food. Connectez-vous, ou utilisez "
+                           "« Mot de passe oublié » si vous ne vous en souvenez plus.")
+        # Inscription commencée mais jamais terminée : nouveau lien (au plus un toutes les 2 minutes).
+        last = Session.scalar(select(func.max(ActivationToken.created_at)).where(
+            ActivationToken.user_id == existing.id, ActivationToken.purpose == "activation"))
+        if last is not None and last > utcnow() - RESEND_COOLDOWN:
+            raise Conflict(f"Un lien d'activation vient déjà d'être envoyé à {email}. Vérifiez vos courriers "
+                           "indésirables, ou réessayez dans 2 minutes.")
+        raw = issue_token(existing, "activation")
+        sent, reason = _send_link(existing, raw, base_url, "Finalisez votre inscription Y-Food", "Compte Y-Food",
+                                  pro_intent)
+        _raise_if_refused(email, reason)
+        return {"user": existing, "created": False, "sent": sent, "reason": reason, "resent": True}
     if Session.scalar(select(User.id).where(func.lower(User.pseudo) == pseudo.lower())):
         raise Conflict("Ce pseudo est déjà pris : choisissez-en un autre.")
     user = User(email=email, pseudo=pseudo, state="pending_activation")
     Session.add(user)
     Session.flush()
     raw = issue_token(user, "activation")
-    _send_link(user, raw, base_url, "Finalisez votre inscription Y-Food", "Compte Y-Food", pro_intent)
+    sent, reason = _send_link(user, raw, base_url, "Finalisez votre inscription Y-Food", "Compte Y-Food", pro_intent)
+    _raise_if_refused(email, reason)
     emit("account.created", user.id, user_id=user.id, kind="customer")
-    return user, True
+    return {"user": user, "created": True, "sent": sent, "reason": reason, "resent": False}
 
 
-def invite_user(email, base_url, intro, first_name="", last_name=""):
-    """Compte invité (employé d'un établissement) : lien d'activation, identifiants choisis par la personne."""
-    email = clean_email(email)
+def _raise_if_refused(email, reason):
+    if reason == "refused":
+        raise DomainError(f"Le serveur de messagerie refuse l'adresse {email} : vérifiez-la (elle n'existe "
+                          "peut-être pas).")
+
+
+def invite_user(email, base_url, intro, first_name="", last_name="", delivery=None):
+    """Compte invité (employé d'un établissement) : lien d'activation, identifiants choisis par la personne.
+    `delivery` (dict facultatif) reçoit {"sent": bool, "reason": str} pour avertir la personne qui invite."""
+    from .emails import check_address
+    email = check_address(email, "Email de la personne")
     user = user_by_login(email)
     if user is None:
         user = User(email=email, state="pending_activation", first_name=(first_name or "")[:80],
@@ -101,9 +131,17 @@ def invite_user(email, base_url, intro, first_name="", last_name=""):
         Session.add(user)
         Session.flush()
         raw = issue_token(user, "activation")
-        _send_link(user, raw, base_url, "Votre accès Y-Food", intro)
+        sent, reason = _send_link(user, raw, base_url, "Votre accès Y-Food", intro)
+        if reason == "refused":
+            raise DomainError(f"Le serveur de messagerie refuse l'adresse {email} : vérifiez-la.")
+        if delivery is not None:
+            delivery.update(sent=sent, reason=reason, new_account=True)
+    elif user.is_system:
+        raise DomainError("Cette adresse ne peut pas être ajoutée au personnel.")
     elif user.state in ("disabled", "closed", "suspended"):
-        raise Conflict("Ce compte n'est pas actif.")
+        raise Conflict(f"L'adresse {email} correspond à un compte suspendu ou fermé : elle ne peut pas être ajoutée.")
+    elif delivery is not None:
+        delivery.update(sent=True, reason="", new_account=False)  # compte existant : avisé dans Y-Food
     return user
 
 
@@ -173,6 +211,130 @@ def activate(raw, form):
     return user
 
 
+# ------------------------------------------------------------------ connexion Google (choix du compte, popup)
+GOOGLE_TOKENINFO = "https://oauth2.googleapis.com/tokeninfo"
+GOOGLE_ISSUERS = ("accounts.google.com", "https://accounts.google.com")
+
+
+def google_claims(id_token):
+    """Vérifie le jeton d'identité Google (Google Identity Services) auprès de Google : signature (par Google),
+    audience = l'un de nos identifiants client, émetteur Google, non expiré, email vérifié."""
+    import time
+
+    import requests
+    allowed = [c.strip() for c in (current_app.config.get("GOOGLE_CLIENT_IDS") or "").split(",") if c.strip()]
+    if not allowed:
+        raise DomainError("La connexion Google n'est pas configurée.")
+    if not id_token or len(id_token) > 4096:
+        raise DomainError("Jeton Google invalide.")
+    try:
+        r = requests.get(GOOGLE_TOKENINFO, params={"id_token": id_token}, timeout=8)
+    except requests.RequestException:
+        raise DomainError("Google est momentanément injoignable : réessayez.")
+    if r.status_code != 200:
+        raise DomainError("Jeton Google refusé.")
+    claims = r.json()
+    if claims.get("aud") not in allowed or claims.get("iss") not in GOOGLE_ISSUERS:
+        raise DomainError("Jeton Google destiné à une autre application.")
+    if int(claims.get("exp") or 0) < time.time():
+        raise DomainError("Jeton Google expiré.")
+    if str(claims.get("email_verified")).lower() != "true" or not claims.get("email") or not claims.get("sub"):
+        raise DomainError("Adresse Google non vérifiée.")
+    return claims
+
+
+def _free_pseudo(email):
+    base = re.sub(r"[^a-zA-Z0-9_.-]", "", email.split("@")[0])[:24] or "client"
+    base = base if len(base) >= 3 else f"{base}yf"
+    candidate, n = base, 1
+    while Session.scalar(select(User.id).where(func.lower(User.pseudo) == candidate.lower())):
+        n += 1
+        candidate = f"{base}{n}"
+    return candidate
+
+
+def google_sign_in(id_token):
+    """Connexion (ou inscription) par Google. Retourne (utilisateur, créé ?). Un compte existant avec le même email
+    vérifié est rattaché à Google ; une invitation en attente (personnel) est activée."""
+    c = google_claims(id_token)
+    user = Session.scalar(select(User).where(User.google_sub == str(c["sub"])))
+    created = False
+    if user is None:
+        user = user_by_login(c["email"])
+        if user is None:
+            user = User(email=clean_email(c["email"]), pseudo=_free_pseudo(c["email"]), state="active",
+                        first_name=str(c.get("given_name") or "")[:80], last_name=str(c.get("family_name") or "")[:80])
+            Session.add(user)
+            created = True
+        user.google_sub = str(c["sub"])
+    if user.state in ("suspended", "disabled", "closed"):
+        raise DomainError("Ce compte n'est pas actif. Contactez le support Y-Food.")
+    if user.state == "pending_activation":
+        user.state = "active"
+        for tok in Session.scalars(select(ActivationToken).where(ActivationToken.user_id == user.id,
+                                                                 ActivationToken.used_at.is_(None))):
+            tok.used_at = utcnow()
+    if not user.email_verified_at:
+        user.email_verified_at = utcnow()
+    if not user.first_name and c.get("given_name"):
+        user.first_name = str(c["given_name"])[:80]
+    if not user.last_name and c.get("family_name"):
+        user.last_name = str(c["family_name"])[:80]
+    user.last_seen_at = utcnow()
+    Session.flush()
+    if created:
+        emit("account.created", user.id, user_id=user.id, kind="customer", via="google")
+    audit(user, "account.google_login", "user", user.id)
+    return user, created
+
+
+# ------------------------------------------------------------------ profil
+def update_profile(user, data):
+    """Profil de la personne (distinct de sa structure) : nom, téléphone, WhatsApp, photo, présentation,
+    adresse et position. Complété avant de « devenir revendeur »."""
+    if "first_name" in data or "last_name" in data:
+        first, last = (data.get("first_name") or "").strip()[:80], (data.get("last_name") or "").strip()[:80]
+        if len(first) < 2 or len(last) < 2:
+            raise DomainError("Prénom et nom requis.")
+        user.first_name, user.last_name = first, last
+    if "phone" in data:
+        user.phone = clean_phone(data.get("phone"), required=True)
+    if "whatsapp_opt_in" in data:
+        user.whatsapp_opt_in = str(data.get("whatsapp_opt_in")).lower() in ("1", "true", "on", "yes", "oui")
+    if "bio" in data:
+        user.bio = (data.get("bio") or "").strip()[:1000]
+    if "address" in data:
+        user.address = (data.get("address") or "").strip()[:255]
+    if "lat" in data or "lng" in data:
+        from .transit import _coord
+        lat, lng = _coord(data.get("lat"), 12.0, 16.8), _coord(data.get("lng"), -17.6, -11.3)
+        if (data.get("lat") or data.get("lng")) and (lat is None or lng is None):
+            raise DomainError("Position hors du Sénégal.")
+        user.lat, user.lng = lat, lng
+    if "avatar_key" in data:
+        user.avatar_key = (data.get("avatar_key") or "")[:255]
+    if user.state == "active_incomplete" and not profile_issues(user):
+        user.state = "active"
+    audit(user, "account.profile_updated", "user", user.id)
+    return user
+
+
+def profile_issues(user):
+    """Ce qui manque au profil pour devenir revendeur (structure, établissements)."""
+    issues = []
+    if len(user.first_name or "") < 2 or len(user.last_name or "") < 2:
+        issues.append("Prénom et nom")
+    if not user.phone:
+        issues.append("Téléphone")
+    if not user.address:
+        issues.append("Adresse")
+    if user.lat is None or user.lng is None:
+        issues.append("Position (« Utiliser ma position actuelle »)")
+    if not user.avatar_key:
+        issues.append("Photo de profil")
+    return issues
+
+
 def user_by_pseudo(pseudo):
     ident = (pseudo or "").strip().lower()
     if not ident:
@@ -198,6 +360,35 @@ def open_session(user, ip, agent):
     return s
 
 
+TOKEN_PREFIX = "yfu_"
+
+
+def issue_api_token(user, ip, agent):
+    """Jeton d'accès du front-end / de l'application mobile : une connexion = un appareil révocable."""
+    raw = TOKEN_PREFIX + token(32)
+    days = int(current_app.config.get("API_TOKEN_TTL_DAYS") or 30)
+    s = LoginSession(user_id=user.id, ip=(ip or "")[:64], user_agent=(agent or "")[:200], token_hash=sha256(raw),
+                     expires_at=utcnow() + timedelta(days=days))
+    Session.add(s)
+    Session.flush()
+    return raw, s
+
+
+def user_for_token(raw):
+    if not raw or not raw.startswith(TOKEN_PREFIX) or len(raw) > 100:
+        return None, None
+    s = Session.scalar(select(LoginSession).where(LoginSession.token_hash == sha256(raw)))
+    if not s or s.revoked_at or (s.expires_at and s.expires_at < utcnow()):
+        return None, None
+    user = Session.get(User, s.user_id)
+    if not user or user.state not in ("active", "active_incomplete"):
+        return None, None
+    now = utcnow()
+    if not s.last_seen_at or (now - s.last_seen_at).total_seconds() > 300:
+        s.last_seen_at = user.last_seen_at = now
+    return user, s
+
+
 def session_valid(session_id, user_id):
     s = Session.get(LoginSession, session_id or "")
     if not s or s.user_id != user_id or s.revoked_at:
@@ -221,14 +412,21 @@ def sessions(user):
                            .order_by(LoginSession.last_seen_at.desc())).all()
 
 
-def request_password_reset(identifier, base_url):
-    """Réponse identique que le compte existe ou non (pas d'énumération)."""
+def request_password_reset(identifier, base_url, explicit=False, path="/mot-de-passe/reinitialiser"):
+    """Lien de réinitialisation envoyé à l'adresse du compte. Pages serveur : réponse identique que le compte existe
+    ou non. Front-end (explicit) : la personne apprend pourquoi rien ne part. Retourne (envoyé, cause)."""
     user = user_by_login(identifier)
-    if user and user.state in ("active", "active_incomplete") and user.password_hash:
-        raw = issue_token(user, "reset")
-        link = f"{base_url}/mot-de-passe/reinitialiser/{raw}"
-        mailer.send_email(user.email, "Réinitialisation de votre mot de passe Y-Food", "reset", link=link,
-                          text=f"Réinitialisez votre mot de passe : {link}")
+    if not user or user.state not in ("active", "active_incomplete"):
+        if explicit:
+            raise DomainError("Aucun compte actif n'utilise cette adresse e-mail. Vérifiez-la, ou créez un compte.")
+        return False, ""
+    if explicit and not user.email:
+        raise DomainError("Ce compte n'a pas d'adresse e-mail : demandez au responsable de votre établissement.")
+    raw = issue_token(user, "reset")
+    link = f"{base_url}{path}/{raw}"
+    sent, reason = mailer.deliver(user.email, "Réinitialisation de votre mot de passe Y-Food", "reset", link=link,
+                                  text=f"Réinitialisez votre mot de passe : {link}")
+    return sent, reason
 
 
 def reset_password(raw, password, password2):

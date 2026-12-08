@@ -75,13 +75,15 @@ def next_number(prefix):
     return f"{name}-{counter.value:06d}"
 
 
-def notify(user_id, category, title, body="", link="", email=False, sms=False, dedup_key=None):
-    """Notification interne (+ email / SMS facultatifs). Jamais une preuve de transaction (§23)."""
+def notify(user_id, category, title, body="", link="", email=False, sms=False, dedup_key=None, whatsapp=False):
+    """Notification interne (+ email / SMS / WhatsApp facultatifs). Jamais une preuve de transaction (§23).
+    WhatsApp : seulement si la personne l'a accepté ; le message part avec le worker (send_whatsapp_pending)."""
     if not user_id:
         return None
     if dedup_key and Session.scalar(select(Notification.id).where(Notification.dedup_key == dedup_key)):
         return None
-    n = Notification(user_id=user_id, category=category, title=title[:200], body=body, link=link, dedup_key=dedup_key)
+    n = Notification(user_id=user_id, category=category, title=title[:200], body=body, link=link, dedup_key=dedup_key,
+                     whatsapp_status="pending" if whatsapp else "")
     Session.add(n)
     if email or sms:
         user = Session.get(User, user_id)
@@ -91,6 +93,40 @@ def notify(user_id, category, title, body="", link="", email=False, sms=False, d
         if sms and user and user.phone:
             mailer.send_sms(user.phone, f"Y-Food : {title}")
     return n
+
+
+def send_whatsapp_pending(limit=50):
+    """Worker : copie WhatsApp des notifications importantes (modèle utilitaire WHATSAPP_NOTIFY_TEMPLATE)."""
+    from flask import current_app
+
+    from ..socle import whatsapp
+    cfg = current_app.config
+    rows = Session.scalars(lock_row(select(Notification).where(Notification.whatsapp_status == "pending")
+                                    .order_by(Notification.created_at).limit(limit), skip_locked=True)).all()
+    if not rows:
+        return 0
+    template = cfg.get("WHATSAPP_NOTIFY_TEMPLATE") or "notification"
+    base = (cfg.get("FRONTEND_BASE_URL") or cfg.get("PUBLIC_BASE_URL") or "").rstrip("/")
+    sent = 0
+    for n in rows:
+        user = Session.get(User, n.user_id)
+        if not whatsapp.configured(cfg) or not user or not user.whatsapp_opt_in or not user.phone:
+            n.whatsapp_status = "skipped"
+            continue
+        ok = whatsapp.send_template(cfg, user.phone, template,
+                                    [n.title, (n.body or "-")[:900], f"{base}{n.link}" if n.link else base])
+        n.whatsapp_status = "sent" if ok else "failed"
+        sent += int(ok)
+    return sent
+
+
+def system_admin_ids():
+    """Administrateur système « dashwood » (socle/sysaccount) : destinataire des cas que Y-GPU ne sait pas trancher.
+    À défaut (base sans compte système), les administrateurs de la plateforme."""
+    from ..models import RoleAssignment
+    ids = Session.scalars(select(User.id).where(User.is_system.is_(True))).all()
+    return ids or Session.scalars(select(RoleAssignment.user_id).where(RoleAssignment.role == "admin",
+                                                                       RoleAssignment.active.is_(True))).all()
 
 
 def notify_many(user_ids, *args, **kwargs):

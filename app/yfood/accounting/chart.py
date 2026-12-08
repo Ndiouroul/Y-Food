@@ -3,7 +3,7 @@
 Deux familles de livres dans le même grand livre, séparées par la dimension ``scope_id`` :
 - livres de chaque établissement : scope_id = identifiant de l'établissement (vue consolidée d'un
   propriétaire = liste de ses établissements) ;
-- livres de la plateforme Y-Food : scope_id = "platform" (abonnements, services IA, rémunérations GPU).
+- livres de la plateforme Y-Food : scope_id = "platform" (abonnements).
 
 Autres dimensions : party_id = client / compte / fournisseur, item_id = commande / achat, category = nature.
 
@@ -25,35 +25,37 @@ CHART = {
     "411": ("Clients professionnels", "asset"),
     "4111": ("Clients — commandes", "asset"),
     "4117": ("Y-Transit — paiements à la livraison à recevoir", "asset"),
-    "4252": ("Contributeurs GPU — rémunérations dues", "liability"),
     "4672": ("Y-Transit — frais de livraison à reverser", "liability"),
     "4673": ("Y-Food — frais de service à reverser", "liability"),
-    "4674": ("Établissements — règlements par portefeuille GPU à reverser", "liability"),
-    "4675": ("Y-Food — règlements par portefeuille GPU à recevoir", "asset"),
+    "4675": ("Y-Food — encaissements à reverser à l'établissement", "asset"),
+    "4676": ("Plateforme — sommes dues aux bénéficiaires et aux clients", "liability"),
     "521": ("Banque", "asset"),
     "5215": ("Wave", "asset"),
     "5216": ("Orange Money", "asset"),
+    "5217": ("Compte de la passerelle de paiement (PayDunya)", "asset"),
     "571": ("Caisse", "asset"),
     "601": ("Achats de denrées", "expense"),
-    "6052": ("Rémunération des contributions GPU", "expense"),
     "62": ("Charges d'exploitation", "expense"),
     "6226": ("Commissions des opérateurs de paiement", "expense"),
+    "6228": ("Package Y-Food de l'établissement", "expense"),
     "701": ("Ventes alimentaires aux clients", "revenue"),
     "702": ("Ventes aux professionnels", "revenue"),
     "7062": ("Abonnements Y-Food", "revenue"),
-    "7063": ("Services IA facturés", "revenue"),
+    "7063": ("Commissions de la plateforme", "revenue"),
+    "7064": ("Frais de service de la plateforme", "revenue"),
     "709": ("Remboursements accordés", "revenue"),
 }
-REVENUE_ACCOUNTS = ("701", "702", "7062", "7063", "709")
-COST_ACCOUNTS = ("601", "6052", "6226")
-EXPENSE_ACCOUNTS = ("62",)
-TREASURY_ACCOUNTS = ("521", "5215", "5216", "571")
+REVENUE_ACCOUNTS = ("701", "702", "7062", "7063", "7064", "709")
+COST_ACCOUNTS = ("601", "6226")
+EXPENSE_ACCOUNTS = ("62", "6228")
+TREASURY_ACCOUNTS = ("521", "5215", "5216", "5217", "571")
 RECEIVABLE_ACCOUNTS = ("4111", "411", "4117", "4675")
-PAYABLE_ACCOUNTS = ("401", "4252", "4672", "4673", "4674")
+PAYABLE_ACCOUNTS = ("401", "4672", "4673", "4676")
 NON_NEGATIVE_ACCOUNTS = ("571",)
 
-METHODS = {"bank": "521", "wave": "5215", "orange_money": "5216", "cash": "571", "card": "521",
-           "gpu_wallet": "4675", "cod": "4117"}
+# « platform » : paiement centralisé — l'argent est chez la plateforme, qui le doit à l'établissement (4675).
+METHODS = {"bank": "521", "wave": "5215", "orange_money": "5216", "cash": "571", "card": "521", "cod": "4117",
+           "platform": "4675"}
 
 LABELS = {
     "order.completed": "Vente constatée", "order.payment.confirmed": "Encaissement commande",
@@ -65,9 +67,12 @@ LABELS = {
     "supply.received": "Achat auprès d'un fournisseur Y-Food", "supply.payment.sent": "Règlement fournisseur Y-Food",
     "expense.recorded": "Charge d'exploitation",
     "subscription.activated": "Abonnement Y-Food", "subscription.refunded": "Remboursement d'abonnement",
-    "ai.statement.paid": "Relevé de services IA", "gpu.contribution.credited": "Contribution GPU rémunérée",
-    "gpu.wallet.spent": "Paiement par portefeuille GPU", "gpu.withdrawal.completed": "Retrait de rémunération GPU",
-    "gpu.wallet.settled": "Reversement des paiements par portefeuille GPU",
+    "subscription.charged": "Package Y-Food de l'établissement",
+    "settlement.recorded": "Commission et frais de service retenus par la plateforme",
+    "payout.paid": "Reversement de la plateforme",
+    "platform.checkout.paid": "Paiement client encaissé par la plateforme",
+    "platform.revenue": "Commission et frais de service de la plateforme",
+    "platform.payout": "Reversement à un bénéficiaire", "platform.refund": "Remboursement client",
     "manual": "Écriture manuelle autorisée", "reversal": "Contre-passation",
 }
 
@@ -123,19 +128,31 @@ def rules(event_type, p):
     if event_type == "expense.recorded":
         return pair("6226" if p.get("category") == "payment_fees" else "62", method, amount)
     if event_type == "subscription.activated":
-        return pair("4252" if p.get("method") == "gpu_wallet" else method, "7062", amount)
+        return pair(method, "7062", amount)
+    if event_type == "subscription.charged":  # livres de l'établissement qui a souscrit
+        return pair("6228", method, amount)
     if event_type == "subscription.refunded":
         return pair("709", method, amount)
-    if event_type == "ai.statement.paid":
-        return pair("4252" if p.get("method") == "gpu_wallet" else method, "7063", amount)
-    if event_type == "gpu.contribution.credited":
-        return pair("6052", "4252", amount)
-    if event_type == "gpu.wallet.spent":
-        return pair("4252", "4674", amount)
-    if event_type == "gpu.wallet.settled":
-        return pair("4674", method, amount) if p.get("side") == "platform" else pair(method, "4675", amount)
-    if event_type == "gpu.withdrawal.completed":
-        return pair("4252", method, amount)
+    # ---- paiements centralisés : livres de l'établissement
+    if event_type == "settlement.recorded":
+        commission, service = _d(p, "commission"), _d(p, "service_fee")
+        if commission + service <= 0:
+            return []
+        lines = [(acc, v, Decimal("0")) for acc, v in (("6226", commission), ("4673", service)) if v > 0]
+        return lines + [("4675", Decimal("0"), commission + service)]
+    if event_type == "payout.paid":
+        return pair(method, "4675", amount)
+    # ---- paiements centralisés : livres de la plateforme (scope_id = "platform")
+    if event_type == "platform.checkout.paid":
+        return pair("5217", "4676", amount)
+    if event_type == "platform.revenue":
+        commission, service = _d(p, "commission"), _d(p, "service_fee")
+        if commission + service <= 0:
+            return []
+        return [("4676", commission + service, Decimal("0"))] + [
+            (acc, Decimal("0"), v) for acc, v in (("7063", commission), ("7064", service)) if v > 0]
+    if event_type in ("platform.payout", "platform.refund"):
+        return pair("4676", "5217", amount)
     return []
 
 
@@ -143,9 +160,8 @@ def extra_dashboard(period, position):
     s = lambda v: str(money(v))  # noqa: E731
     return {
         "sales_revenue": s(-period["701"]), "b2b_revenue": s(-period["702"]),
-        "subscription_revenue": s(-period["7062"]), "ai_revenue": s(-period["7063"]), "refunds": s(period["709"]),
-        "purchases": s(period["601"]), "gpu_rewards": s(period["6052"]),
+        "subscription_revenue": s(-period["7062"]), "refunds": s(period["709"]),
+        "purchases": s(period["601"]),
         "customer_balance": s(position["4111"]), "delivery_fees_due": s(-position["4672"]),
         "service_fees_due": s(-position["4673"]), "cod_receivable": s(position["4117"]),
-        "gpu_wallets": s(-position["4252"]),
     }

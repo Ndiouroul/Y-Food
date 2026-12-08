@@ -1,77 +1,35 @@
-"""Validation alimentaire spécialisée par IA (README 1 §6, README 2 §6, README 3 §10).
+"""Validation des fiches du menu par Y-GPU (readme_cons §11, README 1 §6) — aucun modèle dans Y-Food.
 
-Pipeline : version de travail → tâche de validation (outbox ``food_item.validation_requested``) → worker →
-moteur d'inférence → score, décision, motifs → politique de publication → publication, refus ou revue
-humaine → notification du vendeur.
+Circuit asynchrone, jamais bloquant pour l'utilisateur :
 
-Moteurs :
-- ``ygpu`` : serveur GPU mutualisé Cons (readme_cons §11), appelé serveur à serveur via le client commun ;
-  son résultat est une proposition d'analyse combinée aux règles de Y-Food, qui décide ;
-- ``local`` : moteur de repli à règles (lexiques par catégorie, cohérence vendeur/catégorie/variantes,
-  qualité de publication). Il ne voit pas le contenu des images : la cohérence image-produit reste
-  « non vérifiée » et, par défaut, il ne peut pas accepter seul une fiche (revue humaine).
+1. une fiche créée ou modifiée garde sa version publiée précédente (ou reste invisible si c'est une création) ;
+   la nouvelle version part dans une tâche ``queued`` ;
+2. le worker envoie à Y-GPU tout ce qui compose la fiche : textes, catégorie, options et liens signés temporaires
+   vers les photos (§11.5) — Y-GPU juge la cohérence image / texte / site et le contenu interdit ;
+3. Y-GPU répond (rappel signé ``/api/v1/ygpu/callback`` ou relecture par le worker) :
+   - ``accepted``        → la version est publiée (la fiche devient visible) ;
+   - ``rejected``        → la fiche reste non publiée, son créateur est avisé avec les motifs à corriger ;
+   - ``review_required`` → Y-GPU n'a pas su trancher : l'administrateur système « dashwood » est avisé et décide.
+4. Y-GPU injoignable : la tâche est réessayée plus tard (jamais de moteur local de repli). Au-delà du seuil
+   ``validation.escalate_after_attempts``, « dashwood » est avisé une fois ; les essais continuent.
 
-L'IA n'atteste jamais l'hygiène, la fraîcheur, l'origine ni la sécurité sanitaire. Une validation ne
-s'applique qu'à la version exacte qu'elle a examinée. Une tentative échouée n'est jamais facturée.
+Une validation ne s'applique qu'à la version exacte qu'elle a examinée.
 """
-import json
 import logging
 import re
-import unicodedata
 from datetime import timedelta
-from decimal import Decimal
 
 from flask import current_app
-from sqlalchemy import func, select
+from sqlalchemy import or_, select
 
 from ..db import Session, lock_row
-from ..models import AIUsage, BusinessAccount, Establishment, Item, Payment, User, ValidationJob
-from ..utils import DomainError, NotFound, money, new_id, utcnow
+from ..models import Establishment, Item, ValidationJob
+from ..utils import DomainError, NotFound, new_id, utcnow
 from . import access, catalog, referentials, settings
-from .common import audit, emit, notify, notify_many
+from .common import audit, emit, notify, notify_many, system_admin_ids
 
 log = logging.getLogger("yfood.validation")
-ENGINE_VERSION = "yfood-local-rules-1.2"
-CHECKS = {
-    "food_nature": "Nature alimentaire",
-    "image_product": "Cohérence image-produit",
-    "description_product": "Cohérence description-produit",
-    "category_product": "Cohérence catégorie-produit",
-    "seller_context": "Cohérence avec le vendeur",
-    "variants": "Cohérence des options",
-    "publication_quality": "Qualité de publication",
-}
-STATUS_SCORE = {"ok": 1.0, "warning": 0.6, "unverified": 0.5, "unknown": 0.5, "fail": 0.0}
-NON_FOOD = ["téléphone", "telephone", "smartphone", "portable", "iphone", "samsung", "chaussure", "basket",
-            "sandale", "vêtement", "vetement", "chemise", "pantalon", "robe", "t-shirt", "tshirt", "jean", "sac à main",
-            "montre", "bijou", "collier", "bracelet", "ordinateur", "laptop", "tablette", "télévision", "tv ",
-            "chargeur", "écouteur", "câble", "parfum", "cosmétique", "maquillage", "savon", "shampoing", "lessive",
-            "détergent", "javel", "médicament", "comprimé", "cigarette", "tabac", "chicha", "meuble", "chaise",
-            "matelas", "voiture", "moto", "pneu", "ciment", "peinture", "outil", "perceuse", "jouet", "poupée",
-            "crème éclaircissante", "mèche", "perruque", "tissu", "wax", "bazin", "arme", "munition"]
-REVIEW_WORDS = ["alcool", "bière", "vin ", "whisky", "liqueur", "complément alimentaire", "minceur", "miracle",
-                "guérit", "soigne", "médicinal"]
-GENERIC_FOOD = ["plat", "repas", "cuisine", "maison", "frais", "fraîche", "délicieux", "saveur", "sauce", "épicé",
-                "grillé", "frit", "cuit", "kg", "litre", "portion", "menu", "recette", "ingrédient", "goût",
-                "manger", "boire", "boisson", "aliment", "alimentaire", "nourriture", "bio", "local", "produit frais"]
-
-
-def _norm(text):
-    text = unicodedata.normalize("NFKD", (text or "").lower())
-    return "".join(c for c in text if not unicodedata.combining(c))
-
-
-def _has(text, words):
-    t = f" {_norm(text)} "
-    return [w for w in words if _norm(w).strip() and re.search(rf"(?<![a-z]){re.escape(_norm(w).strip())}(?![a-z])", t)]
-
-
-def _price_per_validation():
-    return money(settings.current()["validation"]["price_per_validation"])
-
-
-def _period(dt=None):
-    return (dt or utcnow()).strftime("%Y-%m")
+DECISIONS = {"accepted": "accept", "rejected": "reject", "review_required": "review"}
 
 
 # ------------------------------------------------------------------ demandes
@@ -85,7 +43,8 @@ def request_validation(user, item, reason="modification"):
             return old
     est = Session.get(Establishment, item.establishment_id)
     job = ValidationJob(item_id=item.id, establishment_id=est.id, account_id=est.account_id,
-                        item_version=item.version, request_id=new_id("vreq_"))
+                        item_version=item.version, request_id=new_id("vreq_"),
+                        requested_by_id=getattr(user, "id", None), next_attempt_at=utcnow())
     Session.add(job)
     item.validation_status = "pending"
     Session.flush()
@@ -96,296 +55,216 @@ def request_validation(user, item, reason="modification"):
 
 def resubmit(user, est, item):
     access.require_perm(user, est, "catalog.manage")
-    if item.validation_status not in ("rejected", "review", "draft"):
+    if item.validation_status not in ("rejected", "draft"):
         raise DomainError("Cette fiche n'est pas à resoumettre.")
-    if item.validation_status == "review":
-        raise DomainError("La fiche est déjà en revue humaine.")
     return request_validation(user, item, "resoumission")
 
 
-# ------------------------------------------------------------------ moteur local
-def _local_engine(item, est, account):
-    cats = {c.code: c for c in referentials.categories(False)}
-    chosen = cats.get(item.category_code)
-    text_name = item.name
-    text_all = " ".join([item.name, item.description, item.ingredients, item.unit_label, item.packaging])
-    option_names = [o.name for g in item.option_groups for o in g.options if o.available] + \
-                   [g.name for g in item.option_groups if g.max_choices > 0]
-    food_lex = set(GENERIC_FOOD)
-    for c in cats.values():
-        food_lex.update(c.keywords or [])
-    checks, reasons = {}, []
-
-    def put(key, status, detail):
-        checks[key] = {"status": status, "detail": detail}
-        if status in ("fail", "warning"):
-            reasons.append(f"{CHECKS[key]} : {detail}")
-
-    # 1. nature alimentaire
-    bad = _has(text_all, NON_FOOD)
-    review = _has(text_all, REVIEW_WORDS)
-    good = _has(text_all, sorted(food_lex))
-    if bad:
-        put("food_nature", "fail", f"termes non alimentaires détectés ({', '.join(bad[:4])}).")
-    elif review:
-        put("food_nature", "warning", f"termes nécessitant un contrôle humain ({', '.join(review[:3])}).")
-    elif good:
-        put("food_nature", "ok", "vocabulaire alimentaire reconnu.")
-    else:
-        put("food_nature", "unknown", "aucun terme alimentaire reconnu : précisez le nom ou la description.")
-    # 2. image-produit : non vérifiable sans modèle de vision
-    put("image_product", "unverified" if item.images else "fail",
-        "contenu des photos non vérifiable par le moteur local." if item.images else "aucune photo fournie.")
-    # 3. description-produit
-    name_words = {w for w in re.findall(r"[a-z]{4,}", _norm(text_name))}
-    desc = _norm(item.description)
-    if not item.description.strip():
-        put("description_product", "warning", "description absente.")
-    else:
-        other = [c for c in cats.values() if c.code != item.category_code and c.kind != (chosen.kind if chosen else "")]
-        foreign = [c.name for c in other if len(_has(item.description, c.keywords or [])) >= 3
-                   and not _has(item.description, (chosen.keywords if chosen else []))]
-        if name_words and not any(w in desc for w in name_words) and not _has(item.description, sorted(food_lex)):
-            put("description_product", "warning", "la description ne reprend pas le produit annoncé.")
-        elif foreign:
-            put("description_product", "warning", f"la description évoque plutôt : {foreign[0]}.")
-        else:
-            put("description_product", "ok", "description cohérente avec le nom.")
-    # 4. catégorie-produit
-    if not chosen:
-        put("category_product", "fail", "catégorie inconnue.")
-    else:
-        mine = _has(text_name + " " + item.description, chosen.keywords or [])
-        elsewhere = [c for c in cats.values() if c.code != chosen.code and c.kind != chosen.kind
-                     and _has(text_name, c.keywords or [])]
-        if item.kind != chosen.kind and not (item.kind == "prepared" and chosen.kind in ("prepared", "bakery")):
-            put("category_product", "warning", f"nature « {referentials.KINDS.get(item.kind)} » différente de la "
-                                               f"catégorie « {chosen.name} ».")
-        elif mine:
-            put("category_product", "ok", f"correspond à « {chosen.name} ».")
-        elif elsewhere:
-            put("category_product", "fail", f"le nom correspond plutôt à « {elsewhere[0].name} ».")
-        else:
-            put("category_product", "unknown", f"rattachement à « {chosen.name} » non confirmé.")
-    # 5. contexte vendeur
-    try:
-        catalog.check_kind_allowed(est, item.kind)
-        if account.seller_class in referentials.SUPPLY_CLASSES and bad:
-            raise DomainError("fournisseur alimentaire publiant un article non alimentaire.")
-        put("seller_context", "ok", "compatible avec les activités déclarées.")
-    except DomainError as exc:
-        put("seller_context", "fail", str(exc))
-    # 6. variantes
-    bad_opts = _has(" ".join(option_names), NON_FOOD)
-    if bad_opts:
-        put("variants", "fail", f"options sans rapport avec l'article ({', '.join(bad_opts[:3])}).")
-    elif item.kind in ("raw", "grocery") and _has(" ".join(option_names), ["cuisson", "saignant", "à point", "piment"]):
-        put("variants", "warning", "options de préparation sur un produit brut ou emballé.")
-    else:
-        put("variants", "ok", "options cohérentes." if option_names else "aucune option.")
-    # 7. qualité de publication
-    problems = []
-    if len(item.name) < 3 or item.name.isupper() and len(item.name) > 12:
-        problems.append("nom trop court ou entièrement en majuscules")
-    if len(item.description.strip()) < 15:
-        problems.append("description trop succincte")
-    if settings.current()["validation"].get("require_image") and not item.images:
-        problems.append("photo obligatoire")
-    put("publication_quality", "warning" if problems and item.images else ("fail" if problems else "ok"),
-        "; ".join(problems) + "." if problems else "fiche exploitable.")
-    weights = {"food_nature": 3, "image_product": 2, "description_product": 1, "category_product": 2,
-               "seller_context": 2, "variants": 1, "publication_quality": 1}
-    score = sum(STATUS_SCORE[checks[k]["status"]] * w for k, w in weights.items()) / sum(weights.values())
-    return {"score": round(score, 3), "checks": checks, "reasons": reasons, "model_version": ENGINE_VERSION,
-            "gpu_seconds": 0.0}
-
-
-def _ygpu_payload(item, est, account, request_id):
-    """Éléments strictement nécessaires (readme_cons §11.5) : texte de la fiche, contexte vendeur, et des liens
-    temporaires signés vers les images (un lien par fichier, 15 minutes) — jamais d'accès au stockage."""
+# ------------------------------------------------------------------ envoi à Y-GPU
+def _payload(item, est, job):
+    """Éléments strictement nécessaires (§11.5) : textes de la fiche, contexte de l'établissement et un lien signé
+    temporaire par photo (15 minutes) — Y-GPU n'accède jamais au stockage de Y-Food."""
     from ..socle import medialink
     cfg = current_app.config
     base = cfg.get("YGPU_MEDIA_BASE_URL") or cfg.get("PUBLIC_BASE_URL") or ""
     images = [{"reference": key, "url": medialink.url(base, "/media/t", cfg["SECRET_KEY"], key, 900)}
-              for key in (item.images or [])[:3]]
+              for key in (item.images or [])[:4]]
     options = [{"group": g.name, "options": [o.name for o in g.options if o.available]}
                for g in item.option_groups if g.max_choices > 0]
-    return {"request_id": request_id,
-            "entity": {"type": "food_item", "id": item.id, "version": item.version, "owner_type": account.seller_class,
+    return {"request_id": job.request_id,
+            "entity": {"type": "food_item", "id": item.id, "version": item.version,
+                       "owner_type": est.account.seller_class if est.account else "",
                        "description": item.description or "",
                        "texts": [t for t in (item.name, item.ingredients, item.unit_label, item.packaging) if t],
                        "data": {"name": item.name, "category": item.category_code, "kind": item.kind,
-                                "sale_unit": item.sale_unit, "options": options,
-                                "seller_activities": est.activity_codes},
+                                "price": str(item.price), "sale_unit": item.sale_unit, "options": options,
+                                "ingredients": item.ingredients or "", "halal": bool(item.halal),
+                                "cuisine": referentials.CUISINES.get(item.cuisine, ""),
+                                "establishment": est.name, "seller_activities": est.activity_codes},
                        "images": images},
             "context": {"operation": "UPDATE" if item.validated_version else "CREATE", "task": "coherence",
-                        "category": item.category_code, "domain": "alimentation"}}
+                        "category": item.category_code, "domain": "alimentation", "site": "yfood"}}
 
 
-def _worst(a, b):
-    return a if STATUS_SCORE.get(a, 0.5) <= STATUS_SCORE.get(b, 0.5) else b
-
-
-def _merge(local, data):
-    """Le résultat du serveur GPU est une proposition d'analyse (§11.3) : il complète les contrôles à règles de
-    Y-Food (contexte vendeur, variantes…), qui restent appliqués ; la décision reste celle de `decide`."""
-    checks = {k: dict(v) for k, v in local["checks"].items()}
-    img = data.get("image_description_match")
-    if img is not None and data.get("images_analyzed"):
-        checks["image_product"] = {"status": "ok" if img else "fail",
-                                   "detail": "Images examinées par le modèle de vision."}
-    if data.get("category_match") is False:
-        checks["category_product"] = {"status": "fail", "detail": "Catégorie incohérente selon l'analyse IA."}
-    coherence = str(data.get("coherence") or "UNKNOWN").upper()
-    gpu_desc = {"COHERENT": "ok", "PARTIAL": "warning", "INCOHERENT": "fail"}.get(coherence)
-    if gpu_desc:
-        cur = checks.get("description_product", {"status": "unknown"})["status"]
-        checks["description_product"] = {"status": _worst(cur, gpu_desc),
-                                         "detail": str(data.get("summary") or "")[:300]}
-    if any(f.get("severity") == "CRITICAL" for f in data.get("findings") or []):
-        checks["food_nature"] = {"status": "fail", "detail": "Contenu interdit ou non alimentaire signalé."}
-    try:
-        conf = max(0.0, min(1.0, float(data.get("confidence") or 0)))
-    except (TypeError, ValueError):
-        conf = 0.0
-    weight = {"COHERENT": 1.0, "PARTIAL": 0.6, "INCOHERENT": 0.2}.get(coherence)
-    score = local["score"] if weight is None else round((local["score"] + conf * weight) / 2, 3)
-    reasons = list(local["reasons"]) + [str(x)[:300] for x in (data.get("detected_issues") or [])][:10]
-    return {"score": score, "checks": checks, "reasons": reasons[:20],
-            "model_version": str(data.get("model_version") or data.get("model") or "ygpu")[:40],
-            "gpu_seconds": 0.0, "suggested": data.get("status")}
-
-
-def _ygpu_engine(item, est, account, job):
-    """None si l'analyse est en attente (résultat par rappel signé ou à l'interrogation suivante)."""
-    from ..socle import ygpu_client
-    if job.engine == "ygpu-pending":
-        data = ygpu_client.validation_status(job.request_id)
-    else:
-        data = ygpu_client.validate(_ygpu_payload(item, est, account, job.request_id))
+def _result(data):
+    """Normalise la réponse de Y-GPU. None tant que l'analyse est en cours."""
     status = str(data.get("analysis_status") or "").upper()
-    if status in ("PENDING", "RUNNING"):
+    if status in ("PENDING", "RUNNING", "QUEUED"):
         return None
-    if status != "COMPLETED":
+    if status and status != "COMPLETED":
         raise RuntimeError(f"analyse Y-GPU en échec : {data.get('error') or status}"[:200])
-    return _merge(_local_engine(item, est, account), data)
-
-
-def decide(result, engine):
-    """Politique de publication (README 1 §6.2) appliquée par le backend, pas par le moteur."""
-    policy = settings.current()["validation"]
-    checks = result["checks"]
-    hard = [k for k in ("food_nature", "seller_context", "variants", "category_product")
-            if checks.get(k, {}).get("status") == "fail"]
-    score = result["score"]
-    if checks.get("food_nature", {}).get("status") == "fail" or score <= policy["auto_reject_max_score"]:
-        return "reject"
-    if hard or any(c["status"] in ("fail", "warning", "unknown") for c in checks.values()):
-        return "review"
-    if checks.get("image_product", {}).get("status") != "ok" and not (
-            engine == "local" and policy.get("local_engine_can_auto_accept")):
-        return "review"
-    if score >= policy["auto_accept_min_score"]:
-        return "accept"
-    return "review"
-
-
-# ------------------------------------------------------------------ worker
-def _bill(job, account):
-    plan_code = account.plan_code
-    from .referentials import plan as get_plan
+    verdict = str(data.get("status") or "").lower()
+    if any(str(f.get("severity") or "").upper() == "CRITICAL" for f in data.get("findings") or []):
+        verdict = "rejected"
+    reasons = [str(x)[:300] for x in (data.get("detected_issues") or [])][:10]
+    if not reasons and data.get("summary"):
+        reasons = [str(data["summary"])[:300]]
     try:
-        included = get_plan(plan_code).included_validations
-    except NotFound:
-        included = 0
-    used = Session.scalar(select(func.count()).select_from(AIUsage).where(
-        AIUsage.account_id == account.id, AIUsage.kind == "validation", AIUsage.status == "succeeded",
-        AIUsage.period == _period(), AIUsage.included.is_(True))) or 0
-    is_included = used < included
-    cost = Decimal("0") if is_included else _price_per_validation()
-    Session.add(AIUsage(request_id=job.request_id, account_id=account.id, kind="validation", cost=cost,
-                        included=is_included, status="succeeded", engine=job.engine,
-                        gpu_seconds=job.gpu_seconds, period=_period()))
-    job.cost = cost
-    emit("gpu.job.completed", job.id, request_id=job.request_id, kind="validation", account_id=account.id,
-         cost=cost, gpu_seconds=job.gpu_seconds)
+        confidence = max(0.0, min(1.0, float(data.get("confidence") or 0)))
+    except (TypeError, ValueError):
+        confidence = 0.0
+    return {"decision": DECISIONS.get(verdict, "review"), "score": confidence, "reasons": reasons,
+            "checks": {k: data.get(k) for k in ("coherence", "image_description_match", "category_match",
+                                                 "images_analyzed", "findings") if k in data},
+            "model_version": str(data.get("model_version") or data.get("model") or "ygpu")[:40]}
+
+
+def _backoff(attempts):
+    return timedelta(seconds=min(1800, 30 * 2 ** min(attempts, 6)))
 
 
 def run_job(job):
+    """Fait avancer une tâche d'un cran : envoi, relecture d'une analyse en cours ou application du résultat."""
+    from ..socle import ygpu_client
     item = Session.scalar(lock_row(select(Item).where(Item.id == job.item_id)))
-    if item.version != job.item_version:
+    if item is None or item.version != job.item_version:
         job.status, job.finished_at = "stale", utcnow()
         return job
     est = Session.get(Establishment, item.establishment_id)
-    account = Session.get(BusinessAccount, est.account_id)
-    from ..socle import ygpu_client
-    engine = "ygpu" if ygpu_client.enabled() else "local"
-    pending = job.engine == "ygpu-pending"
-    job.status, job.attempts = "running", job.attempts + (0 if pending else 1)
-    try:
-        if engine == "ygpu":
-            try:
-                result = _ygpu_engine(item, est, account, job)
-            except (ygpu_client.YGPUUnavailable, ygpu_client.YGPURefused) as exc:
-                # Serveur GPU indisponible (aucune instance : 503) : moteur local de repli, jamais facturé en échec.
-                log.info("Y-GPU indisponible pour %s (%s) : moteur local", job.request_id, exc)
-                engine, result = "local", _local_engine(item, est, account)
-            if result is None:
-                job.status, job.engine = "queued", "ygpu-pending"
-                return job
-        else:
-            result = _local_engine(item, est, account)
-        job.engine = engine
-    except Exception as exc:  # aucune facturation en cas d'échec
-        log.warning("Validation %s en échec : %s", job.request_id, exc)
-        job.last_error = str(exc)[:255]
-        if job.attempts >= settings.current()["validation"]["max_attempts"]:
-            job.status, job.finished_at, job.decision = "failed", utcnow(), "review"
-            item.validation_status = "review"
-            _notify_moderators(item, "Validation automatique indisponible : revue humaine requise.")
-        else:
-            job.status = "queued"
+    cfg = settings.current()["validation"]
+    if cfg.get("require_image") and not item.images:
+        return _finish(job, item, est, {"decision": "reject", "score": None, "checks": {}, "model_version": "",
+                                        "reasons": ["Ajoutez au moins une photo du plat."]})
+    if not ygpu_client.enabled():
+        job.last_error, job.next_attempt_at = "Y-GPU non configuré", utcnow() + timedelta(minutes=10)
+        _escalate_if_stuck(job, item)
         return job
+    job.status = "running"
+    try:
+        if job.engine == "ygpu-pending":
+            data = ygpu_client.validation_status(job.request_id)
+        else:
+            job.attempts += 1
+            data = ygpu_client.validate(_payload(item, est, job))
+        result = _result(data)
+    except ygpu_client.YGPURefused as exc:
+        # Requête refusée (erreur technique définitive, jamais un rejet métier) : « dashwood » décide.
+        job.last_error = str(exc)[:255]
+        return _finish(job, item, est, {"decision": "review", "score": None, "checks": {}, "model_version": "",
+                                        "reasons": [f"Requête refusée par Y-GPU : {exc}"[:300]]})
+    except Exception as exc:  # Y-GPU injoignable, sans instance ou analyse en échec : nouvel essai plus tard
+        log.info("Validation %s reportée : %s", job.request_id, exc)
+        job.status, job.engine = "queued", ""
+        job.last_error, job.next_attempt_at = str(exc)[:255], utcnow() + _backoff(job.attempts)
+        _escalate_if_stuck(job, item)
+        return job
+    if result is None:
+        job.status, job.engine = "queued", "ygpu-pending"
+        job.next_attempt_at = utcnow() + timedelta(seconds=15)
+        return job
+    job.engine = "ygpu"
+    return _finish(job, item, est, result)
+
+
+def _finish(job, item, est, result):
     job.score, job.checks, job.reasons = result["score"], result["checks"], result["reasons"]
-    job.model_version, job.gpu_seconds = result["model_version"], result["gpu_seconds"]
-    job.decision = decide(result, engine)
+    job.model_version, job.decision = result["model_version"], result["decision"]
     job.status, job.finished_at = "done", utcnow()
-    _bill(job, account)
     _apply(job, item, est)
     emit("food_item.validation_completed", item.id, item_id=item.id, version=job.item_version,
-         decision=job.decision, score=job.score, engine=engine, settings_version=settings.version_number())
+         decision=job.decision, engine=job.engine or "rules", settings_version=settings.version_number())
     return job
 
 
+def _creator(job, est):
+    return job.requested_by_id or (est.account.owner_user_id if est.account else None)
+
+
 def _apply(job, item, est):
-    owner = est.account.owner_user_id
+    link = f"/pro/{est.id}/catalogue/{item.id}"
+    creator = _creator(job, est)
     if job.decision == "accept":
         catalog.publish_version(item, job.item_version)
-        notify(owner, "catalog", f"« {item.name} » est publié", "Validation automatique réussie.",
-               link=f"/pro/{est.id}/catalogue/{item.id}")
+        notify(creator, "catalog", f"« {item.name} » est en ligne", "Votre plat a été validé et publié.", link=link)
     elif job.decision == "reject":
         item.validation_status = "rejected"
-        notify(owner, "catalog", f"« {item.name} » refusé", "; ".join(job.reasons)[:500] or "Fiche non conforme.",
-               link=f"/pro/{est.id}/catalogue/{item.id}", email=True)
+        removed = drop_rejected_images(item, job)
+        advice = (f" {removed} photo(s) refusée(s) supprimée(s) : ajoutez-en une autre." if removed else "")
+        notify(creator, "catalog", f"« {item.name} » n'a pas été publié",
+               "À corriger : " + ("; ".join(job.reasons)[:500] or "la fiche ne correspond pas à un plat.") + advice,
+               link=link, email=True)
     else:
         item.validation_status = "review"
-        _notify_moderators(item, "; ".join(job.reasons)[:300])
-        notify(owner, "catalog", f"« {item.name} » en vérification",
-               "Un responsable Y-Food examine la fiche.", link=f"/pro/{est.id}/catalogue/{item.id}")
+        notify_many(system_admin_ids(), "moderation", f"Validation à trancher : {item.name}",
+                    "Y-GPU n'arrive pas à déterminer si la fiche est cohérente (photo, texte, site). "
+                    + "; ".join(job.reasons)[:300], link="/admin/a-trancher",
+                    dedup_key=f"review:{item.id}:{item.version}")
+        notify(creator, "catalog", f"« {item.name} » en vérification",
+               "Un responsable Y-Food examine votre plat.", link=link)
 
 
-def _notify_moderators(item, body):
-    from ..models import RoleAssignment
-    ids = Session.scalars(select(RoleAssignment.user_id).where(RoleAssignment.role.in_(("admin", "moderator")),
-                                                               RoleAssignment.active.is_(True))).all()
-    notify_many(ids, "moderation", f"Fiche à vérifier : {item.name}", body, link="/admin/validations",
-                dedup_key=f"review:{item.id}:{item.version}")
+def last_verdict(item):
+    """Dernier verdict rendu sur la fiche : décision, motifs et photos retirées (affichés au vendeur)."""
+    job = Session.scalar(select(ValidationJob).where(ValidationJob.item_id == item.id,
+                                                     ValidationJob.status == "done")
+                         .order_by(ValidationJob.finished_at.desc()).limit(1))
+    if not job:
+        return None
+    return {"decision": job.decision, "reasons": job.reasons or [], "version": job.item_version,
+            "removed_images": len((job.checks or {}).get("removed_images") or []),
+            "at": job.finished_at.isoformat() if job.finished_at else None}
+
+
+# Y-GPU désigne la photo en toutes lettres (« la deuxième image ») : on retrouve son rang.
+ORDINALS = [(r"premi[eè]re|1(?:re|ère|ere)\b", 0), (r"deuxi[eè]me|seconde|2e\b|2ème", 1),
+            (r"troisi[eè]me|3e\b|3ème", 2), (r"quatri[eè]me|4e\b|4ème", 3)]
+VISUAL = {"IMAGE_MISMATCH", "OFF_TOPIC", "FORBIDDEN_CONTENT", "NSFW", "PROHIBITED", "ADULT", "VIOLENCE"}
+
+
+def _flagged_images(findings, images):
+    """Rangs des photos mises en cause par les constats visuels de Y-GPU. Constat visuel sans rang identifiable :
+    toutes les photos examinées sont en cause (le client en remettra une correcte)."""
+    flagged = set()
+    for f in findings or []:
+        if not isinstance(f, dict):
+            continue
+        visual = str(f.get("basis") or "").lower() == "visual" or str(f.get("category") or "").upper() in VISUAL
+        if not visual:
+            continue
+        text = str(f.get("description") or "").lower()
+        ranks = {rank for pattern, rank in ORDINALS if re.search(pattern + r"\s+(?:image|photo)", text)}
+        if re.search(r"derni[eè]re\s+(?:image|photo)", text):
+            ranks.add(len(images) - 1)
+        if not ranks and len(images) == 1:
+            ranks = {0}
+        flagged |= ranks if ranks else set(range(len(images)))
+    return sorted(r for r in flagged if 0 <= r < len(images))
+
+
+def drop_rejected_images(item, job):
+    """Une photo refusée (hors sujet, interdite, sans rapport avec la description) est retirée de la fiche et
+    effacée du stockage tout de suite ; la prochaine photo envoyée la remplace. Les photos de la version déjà
+    publiée ne sont jamais effacées."""
+    from . import storage
+    examined = list(item.images or [])[:4]  # Y-GPU reçoit au plus 4 photos, dans cet ordre
+    flagged = [examined[r] for r in _flagged_images((job.checks or {}).get("findings"), examined)]
+    published = set((item.public or {}).get("images") or [])
+    doomed = [k for k in flagged if k not in published]
+    if not doomed:
+        return 0
+    item.images = [k for k in (item.images or []) if k not in doomed]
+    for key in doomed:
+        storage.delete(key)
+    job.checks = {**(job.checks or {}), "removed_images": doomed}
+    audit(None, "food_item.images_removed", "item", item.id, after={"removed": len(doomed)},
+          reason="photo refusée par la validation", actor_type="system")
+    return len(doomed)
+
+
+def _escalate_if_stuck(job, item):
+    limit = int(settings.current()["validation"].get("escalate_after_attempts") or 0)
+    if limit and job.attempts >= limit:
+        notify_many(system_admin_ids(), "moderation", f"Validation bloquée : {item.name}",
+                    f"Y-GPU ne répond pas depuis {job.attempts} essais ({job.last_error}). La fiche attend.",
+                    link="/admin/a-trancher", dedup_key=f"stuck:{job.id}")
 
 
 def process_queue(limit=20):
-    done = 0
-    jobs = Session.scalars(lock_row(select(ValidationJob).where(ValidationJob.status == "queued")
-                                    .order_by(ValidationJob.created_at).limit(limit), skip_locked=True)).all()
+    done, now = 0, utcnow()
+    jobs = Session.scalars(lock_row(
+        select(ValidationJob).where(ValidationJob.status == "queued",
+                                    or_(ValidationJob.next_attempt_at.is_(None), ValidationJob.next_attempt_at <= now))
+        .order_by(ValidationJob.created_at).limit(limit), skip_locked=True)).all()
     for job in jobs:
         try:
             with Session.begin_nested():
@@ -396,7 +275,16 @@ def process_queue(limit=20):
     return done
 
 
-# ------------------------------------------------------------------ revue humaine
+def on_callback(request_id):
+    """Rappel signé de Y-GPU : la tâche concernée est relue immédiatement par le prochain cycle du worker."""
+    job = Session.scalar(select(ValidationJob).where(ValidationJob.request_id == (request_id or "")))
+    if not job or job.status not in ("queued", "running"):
+        return False
+    job.status, job.engine, job.next_attempt_at = "queued", "ygpu-pending", utcnow()
+    return True
+
+
+# ------------------------------------------------------------------ décision de « dashwood »
 def review_queue():
     return Session.scalars(select(ValidationJob).join(Item, Item.id == ValidationJob.item_id)
                            .where(Item.validation_status == "review", ValidationJob.item_version == Item.version,
@@ -423,9 +311,9 @@ def human_review(actor, job_id, decision, note):
         catalog.publish_version(item, job.item_version)
     else:
         item.validation_status = "rejected"
-    notify(est.account.owner_user_id, "catalog",
+    notify(_creator(job, est), "catalog",
            f"« {item.name} » {'publié' if decision == 'accept' else 'refusé'} après vérification",
-           note or "", link=f"/pro/{est.id}/catalogue/{item.id}", email=decision == "reject")
+           note or "", link=f"/pro/etablissements/{est.id}", email=decision == "reject")
     audit(actor, f"validation.human_{decision}", "item", item.id, after={"version": item.version}, reason=note)
     emit("food_item.validation_completed", item.id, item_id=item.id, version=item.version, decision=decision,
          engine="human", reviewer=actor.id)
@@ -435,105 +323,3 @@ def human_review(actor, job_id, decision, note):
 def history(item, limit=20):
     return Session.scalars(select(ValidationJob).where(ValidationJob.item_id == item.id)
                            .order_by(ValidationJob.created_at.desc()).limit(limit)).all()
-
-
-# ------------------------------------------------------------------ génération de description (facturée au mot)
-def _local_description(fields):
-    name = (fields.get("name") or "Cette spécialité").strip()
-    cat = referentials.category(fields.get("category_code"))
-    parts = [f"{name}, {('de notre rayon ' + cat.name.lower()) if cat else 'préparé par notre équipe'}."]
-    if fields.get("ingredients"):
-        parts.append(f"Ingrédients déclarés : {fields['ingredients'].strip()[:200]}.")
-    parts.append("Disponibilité confirmée par l'établissement au moment de la commande.")
-    return " ".join(parts)
-
-
-def generate_description(user, est, fields, request_id=None):
-    access.require_perm(user, est, "catalog.manage")
-    request_id = (request_id or new_id("greq_"))[:40]
-    existing = Session.scalar(select(AIUsage).where(AIUsage.request_id == request_id))
-    if existing:
-        raise DomainError("Requête déjà traitée.")
-    from ..socle import ygpu_client
-    engine = "ygpu" if ygpu_client.enabled() else "local"
-    try:
-        text = ""
-        if engine == "ygpu":
-            facts = {k: str(fields.get(k) or "")[:500] for k in ("name", "category_code", "ingredients", "kind")}
-            prompt = ("Rédige en français une description commerciale de 60 à 120 mots pour cette fiche Y-Food. "
-                      "N'invente jamais origine, fraîcheur, composition ou conformité sanitaire non déclarées. "
-                      "Réponds uniquement par la description.\n" + json.dumps(facts, ensure_ascii=False))
-            try:
-                data = ygpu_client.converse(f"gen-{request_id}", prompt, context={"task": "food_description"},
-                                            user=user.id, idempotency=request_id)
-                text = str(data.get("reply") or "").strip()[:2000]
-            except (ygpu_client.YGPUUnavailable, ygpu_client.YGPURefused) as exc:
-                log.info("Génération Y-GPU indisponible (%s) : moteur local", exc)
-                engine = "local"
-        if engine == "local":
-            text = _local_description(fields)
-        if not text:
-            raise RuntimeError("réponse vide")
-    except Exception as exc:
-        log.warning("Génération %s en échec : %s", request_id, exc)
-        Session.add(AIUsage(request_id=request_id, account_id=est.account_id, user_id=user.id, kind="generation",
-                            status="failed", engine=engine, period=_period()))
-        raise DomainError("Service de génération indisponible. Aucun montant n'a été facturé.")
-    words = len(re.findall(r"\b[\w'’-]+\b", text))
-    cost = money(Decimal(str(settings.current()["ai_generation_price_per_word"])) * words)
-    Session.add(AIUsage(request_id=request_id, account_id=est.account_id, user_id=user.id, kind="generation",
-                        words=words, cost=cost, status="succeeded", engine=engine, period=_period()))
-    audit(user, "ai.generation", "establishment", est.id, after={"words": words})
-    return text, words, cost
-
-
-# ------------------------------------------------------------------ relevés mensuels (suivi des consommations GPU)
-def statement(account, period=None):
-    period = period or _period()
-    rows = Session.execute(select(AIUsage.kind, func.count(), func.coalesce(func.sum(AIUsage.words), 0),
-                                  func.coalesce(func.sum(AIUsage.cost), 0),
-                                  func.coalesce(func.sum(AIUsage.gpu_seconds), 0))
-                           .where(AIUsage.account_id == account.id, AIUsage.period == period,
-                                  AIUsage.status == "succeeded").group_by(AIUsage.kind)).all()
-    data = {"period": period, "validation": {"count": 0, "cost": Decimal("0"), "gpu_seconds": 0.0},
-            "generation": {"count": 0, "words": 0, "cost": Decimal("0"), "gpu_seconds": 0.0}}
-    for kind, n, words, cost, gpu in rows:
-        data[kind] = {"count": n, "words": int(words), "cost": money(cost), "gpu_seconds": float(gpu)}
-    data["included"] = Session.scalar(select(func.count()).select_from(AIUsage).where(
-        AIUsage.account_id == account.id, AIUsage.period == period, AIUsage.included.is_(True))) or 0
-    data["total"] = data["validation"]["cost"] + data["generation"]["cost"]
-    paid = Session.scalar(select(Payment).where(Payment.account_id == account.id, Payment.purpose == "ai_statement",
-                                                Payment.purpose_id == f"{account.id}:{period}",
-                                                Payment.status == "confirmed"))
-    data["paid"] = bool(paid)
-    return data
-
-
-def periods(account):
-    return [p for (p,) in Session.execute(select(AIUsage.period).where(AIUsage.account_id == account.id)
-                                          .group_by(AIUsage.period).order_by(AIUsage.period.desc()))]
-
-
-def usage_history(account, limit=100):
-    return Session.scalars(select(AIUsage).where(AIUsage.account_id == account.id)
-                           .order_by(AIUsage.created_at.desc()).limit(limit)).all()
-
-
-def monthly_statements():
-    """Notifie chaque compte de son relevé du mois écoulé (une seule fois)."""
-    prev = (utcnow().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
-    n = 0
-    for (acc_id,) in Session.execute(select(AIUsage.account_id).where(AIUsage.period == prev,
-                                                                      AIUsage.status == "succeeded")
-                                     .group_by(AIUsage.account_id)):
-        account = Session.get(BusinessAccount, acc_id)
-        st = statement(account, prev)
-        if st["total"] > 0:
-            notify(account.owner_user_id, "billing", f"Relevé IA {prev} : {st['total']} FCFA",
-                   f"{st['validation']['count']} validation(s), {st['generation']['words']} mot(s) générés.",
-                   link="/pro/compte", email=True, dedup_key=f"ai-statement:{acc_id}:{prev}")
-            n += 1
-    return n
-
-
-__all__ = ["User"]

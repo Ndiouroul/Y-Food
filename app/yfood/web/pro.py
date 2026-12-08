@@ -10,7 +10,6 @@ from flask import Blueprint, abort, flash, g, redirect, render_template, request
 
 from ..db import Session
 from ..models import DailyMenuEntry, Item, Order, Payment
-from ..services import settings as app_settings
 from ..services import (access, accounting_client, accounts, catalog, inventory, local, orders, payments,
                         quality, referentials, staff, stats, supply, transit, validation)
 from ..utils import DomainError, NotFound, new_id
@@ -71,25 +70,9 @@ def home():
 def account(account_id):
     acc = accounts.get_account(g.user, account_id)
     if request.method == "POST":
-        action = request.form.get("action")
-        if action == "subscribe":
-            sub, pay = accounts.request_subscription(g.user, acc, request.form.get("plan_code"),
-                                                     request.form.get("method"), request.form.get("reference"))
-            flash("Package activé (rémunération GPU)." if pay.status == "confirmed" else
-                  f"Demande enregistrée : réglez {pay.amount} FCFA en indiquant la référence {pay.reference}.",
-                  "success")
-        elif action == "pay_statement":
-            pay = payments.pay_ai_statement(g.user, acc, request.form.get("period"), request.form.get("method"))
-            flash("Relevé réglé." if pay.status == "confirmed" else
-                  f"Réglez {pay.amount} FCFA avec la référence {pay.reference}.", "success")
         return redirect(url_for("pro.account", account_id=acc.id))
-    period = request.args.get("periode")
-    return render("pro/account.html", acc=acc, plan=accounts.effective_plan(acc), usage=accounts.usage(acc),
-                  subscription=accounts.active_subscription(acc), subscriptions=accounts.subscriptions(acc),
-                  plans=referentials.plans(), statement=validation.statement(acc, period),
-                  periods=validation.periods(acc), ai_usage=validation.usage_history(acc, 50),
-                  pending=[p for p in payments.platform_pending()
-                                                          if p.account_id == acc.id])
+    return render("pro/account.html", acc=acc,
+                  plans_by_code={p.code: p.name for p in referentials.plans(active_only=False, include_hidden=True)})
 
 
 @bp.route("/consolide")
@@ -274,7 +257,7 @@ def catalog_page(est_id):
         abort(403)
     return render("pro/catalog.html", est, sections=catalog.sections(est), items=catalog.items(est),
                   availability=catalog.AVAILABILITY, kinds=referentials.KINDS,
-                  plan=accounts.effective_plan(est.account), usage=accounts.usage(est.account))
+                  plan=accounts.effective_plan(est), usage=accounts.usage(est))
 
 
 @bp.route("/<est_id>/catalogue/nouveau", methods=["GET", "POST"])
@@ -287,7 +270,7 @@ def item_edit(est_id, item_id=None):
         action = f.get("action") or "save"
         if action == "save":
             item = catalog.save_item(g.user, est, f, request.files, item.id if item else None)
-            flash("Fiche enregistrée : validation alimentaire en cours.", "success")
+            flash("Fiche enregistrée : elle sera en ligne dès sa validation.", "success")
         elif action == "options":
             catalog.save_options(g.user, est, item, f)
             flash("Options enregistrées.", "success")
@@ -297,12 +280,8 @@ def item_edit(est_id, item_id=None):
         elif action == "recipe":
             inventory.save_recipe(g.user, est, item, f)
             flash("Recette enregistrée.", "success")
-        elif action == "describe":
-            text, _words, _cost = validation.generate_description(g.user, est, f, f.get("idem"))
-            flash("Description proposée (facturée au mot) : vérifiez-la puis enregistrez la fiche.", "success")
-            return render("pro/item.html", est, item=item, **_item_ctx(est, item), suggestion=text)
         return redirect(url_for("pro.item_edit", est_id=est.id, item_id=item.id))
-    return render("pro/item.html", est, item=item, **_item_ctx(est, item), suggestion=None)
+    return render("pro/item.html", est, item=item, **_item_ctx(est, item))
 
 
 def _item_ctx(est, item):
@@ -311,8 +290,7 @@ def _item_ctx(est, item):
             "history": validation.history(item) if item else [], "changes": catalog.item_changes(item) if item else [],
             "recipe": {r.ingredient_id: r for r in inventory.recipe(item)} if item else {},
             "ingredients": inventory.ingredients(est), "ing_units": inventory.UNIT_LABELS,
-            "cost": inventory.theoretical_cost(item) if item else None, "idem": new_id("greq_"),
-            "price_per_word": app_settings.current()["ai_generation_price_per_word"]}
+            "cost": inventory.theoretical_cost(item) if item else None}
 
 
 # ============================================================ menus du jour
@@ -323,7 +301,7 @@ def menus(est_id):
         menu = catalog.save_menu(g.user, est, request.form)
         return redirect(url_for("pro.menu_edit", est_id=est.id, menu_id=menu.id))
     return render("pro/menus.html", est, menus=catalog.menus(est, include_archived=True),
-                  plan=accounts.effective_plan(est.account))
+                  plan=accounts.effective_plan(est))
 
 
 @bp.route("/<est_id>/menus/<menu_id>", methods=["GET", "POST"])

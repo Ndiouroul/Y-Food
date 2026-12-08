@@ -167,7 +167,7 @@ def checkout(slug):
         delivery = None
         if mode == "delivery":
             delivery = {k: form.get(k) for k in ("address", "region", "department", "commune_code", "recipient_name",
-                                                 "recipient_phone", "instructions")}
+                                                 "recipient_phone", "instructions", "lat", "lng", "landmark")}
         if form.get("step") == "estimate" and mode == "delivery":
             dest = transit.check_destination(est, delivery)
             priced = orders.price_cart(est, lines, mode, dest)
@@ -276,10 +276,18 @@ def media(key):
     if ".." in key or len(parts) != 3:
         abort(404)
     folder, est_id, _name = parts
+    user = g.get("user")
+    if folder in ("avatars", "structures"):
+        from ..models import BusinessAccount, User
+        owner = Session.get(User, est_id) if folder == "avatars" else Session.get(BusinessAccount, est_id)
+        keys = (owner.avatar_key,) if folder == "avatars" and owner else (
+            (owner.logo_key, owner.cover_key) if owner else ())
+        if not owner or key not in keys:  # logo et couverture de la structure
+            abort(404)
+        return _send(key, "public, max-age=86400")
     est = Session.get(Establishment, est_id)
     if not est:
         abort(404)
-    user = g.get("user")
     staff = bool(user and access.permissions(user, est))
     if folder == "establishments":
         allowed = key in (est.logo_key, est.cover_key) and (est.status == "published" or staff)
@@ -294,6 +302,10 @@ def media(key):
         allowed = False
     if not allowed:
         abort(404)
+    return _send(key, "public, max-age=86400" if folder != "invoices" else "private, no-store")
+
+
+def _send(key, cache):
     try:
         stream, mimetype = storage.open_stream(key)
     except (DomainError, FileNotFoundError):
@@ -301,7 +313,7 @@ def media(key):
     if stream is None:
         abort(404)
     resp = send_file(stream, mimetype=mimetype)
-    resp.headers["Cache-Control"] = "public, max-age=86400" if folder != "invoices" else "private, no-store"
+    resp.headers["Cache-Control"] = cache
     return resp
 
 

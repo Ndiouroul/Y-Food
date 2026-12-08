@@ -1,9 +1,0 @@
-python-dotenv
-confluent-kafka
-redis
-psycopg2-binary
-python-arango
-pydantic
-boto3
-python-dateutil
-python-magic

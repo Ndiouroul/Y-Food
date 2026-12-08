@@ -1,87 +1,123 @@
 # Y-Food — état de l'implémentation
 
-Réécriture complète des cahiers des charges `README_1_FONCTIONNEL.md`, `README_2_OPERATIONNEL.md`,
+Implémentation des cahiers des charges `README_1_FONCTIONNEL.md`, `README_2_OPERATIONNEL.md`,
 `README_3_TECHNIQUE.md` et `README_4_LIVRAISON_Y_TRANSIT.md` sur l'architecture commune Cons
-(Flask 3, SQLAlchemy 2, PostgreSQL, service comptable indépendant). Code dans `app/`.
-L'ancien prototype (`food/`, `processing/`, `bootstrap/`, `teste/`, `dockerfiles/Dockerfile.*`,
-`requirements/*.txt` hors `app.txt`/`dev.txt`) n'est plus utilisé ; il est conservé, avec son compose dans
-`docker-compose.legacy.yml`, tant qu'il n'a pas été archivé.
+(Flask 3, SQLAlchemy 2, PostgreSQL, service comptable indépendant).
+
+- `app/` : **yfood-api** — toute la logique (API `/api/v1`, webhooks, médias, worker, comptabilité).
+- `frontend/` : **yfood-frontend** — affichage uniquement (Vue 3 + Vite, PWA, nginx). L'application mobile
+  sera produite par le projet **Y-Mobile** (Capacitor) à partir de ce front-end.
+
+L'ancien prototype (`food/`, `processing/`, `bootstrap/`, ancien compose et anciens Dockerfiles) a été retiré
+du dépôt (refonte v2). Restent sur le disque, hors suivi git, des fichiers `__pycache__` de ces dossiers et des
+journaux Airflow (`storage/airflow`) : à supprimer à la main si plus utiles.
 
 ## Démarrage
 
+Ports : 5000 à 5007 sont réservés aux portes d'entrée (front-end) des projets Cons ; Y-Food = 5004.
+L'API écoute sur 50084. Y-GPU joint l'API par le réseau Docker (`y-food:8000`), sans passer par ces ports.
+
 ```bash
-cp .env.example .env                       # remplir les secrets (déjà générés dans le .env existant)
-docker stop yfood-api                      # l'ancienne interface occupe le port 5004
-docker compose up -d --build               # projet compose « y-food », distinct de l'ancien « yfood »
-# application : http://127.0.0.1:${APP_PORT:-5004}  (à placer derrière un reverse proxy HTTPS)
-docker compose --profile events up -d      # facultatif : Redpanda (+ YF_KAFKA_BROKERS=redpanda:9092)
-docker compose --profile monitoring up -d  # facultatif : Prometheus (fichier monitoring/token)
+cp .env.example .env                        # remplir les secrets (openssl rand -hex 32)
+docker compose up -d --build                # projet compose « y-food »
+# Front-end (porte d'entrée) : http://127.0.0.1:${FRONT_PORT:-5004}  (relaie /api et /media vers l'API)
+# API (logique métier)        : http://127.0.0.1:${APP_PORT:-50084}  (anciennes pages serveur, webhooks)
+docker compose --profile events up -d       # facultatif : Redpanda (+ YF_KAFKA_BROKERS=yfood-redpanda:9092)
+docker compose --profile monitoring up -d   # facultatif : Prometheus (fichier monitoring/token)
 ```
 
-Services : `bootstrap` (schémas, paramètres versionnés, référentiels, compte d'administration, rôle
-`yfood_outbox_reader`), `web`, `worker` (tâches planifiées + relais Kafka), `accounting` (API interne),
-`accounting-worker` (consommation de l'outbox), `postgres`, `accounting-db`, `redis`.
-Conteneurs en lecture seule, `cap_drop: ALL`, `no-new-privileges`, bases sur réseaux internes sans port publié.
+Le conteneur `yfood-web` des versions précédentes s'appelle désormais `yfood-api` :
+`docker compose up -d --remove-orphans` retire l'ancien nom.
 
-## Couverture fonctionnelle
+Services : `yfood-bootstrap` (schémas et migrations, paramètres versionnés, référentiels, compte « dashwood »,
+rôle `yfood_outbox_reader`), `yfood-api`, `yfood-frontend`, `yfood-worker`, `yfood-accounting`
+(+ `yfood-accounting-worker`), PostgreSQL ×2, Redis, ArangoDB, SeaweedFS.
+Conteneurs en lecture seule, `no-new-privileges`, bases sur réseaux internes sans port publié.
+
+## Refonte v2 (décembre 2026)
+
+| Sujet | Implémentation |
+|---|---|
+| Aucun modèle dans Y-Food : validation par Y-GPU seulement (activé au verdict, créateur avisé, « dashwood » tranche les cas indécis) | `services/validation.py` (plats), `services/reviews.py` + `socle/autoreview.py` (structure, établissement, menus…), `/api/v1/ygpu/callback` |
+| Connexion Google (jeton d'identité vérifié), jetons d'accès `yfu_…` révocables | `services/identity.google_sign_in`, `issue_api_token`, `web/v1.py` |
+| Profil, « devenir revendeur », structure (coordonnées propres, RC facultatif), établissements | `identity.update_profile`, `accounts.become_seller`, `accounts.update_structure` |
+| Personnel : ajout par le propriétaire (actif) ou par un gérant (en attente d'approbation), plusieurs restaurants | `services/staff.py` (`invite`, `approve`, `team`) |
+| Panier multi-restaurants : devis signé, une commande par restaurant, un seul paiement | `services/checkout.py` |
+| Paiements centralisés : PayDunya (IPN vérifiée + relecture), simulation pour les essais | `services/paygate.py`, `/api/v1/webhooks/paydunya`, `/api/v1/payments/simulate/<jeton>` |
+| Commission plateforme (plats, livraison), répartition à la remise, reversements groupés, remboursements automatiques | `services/settlement.py`, paramètres `payments.*` |
+| Livraison asynchrone, une mission multi-collecte par panier, destination avec épingle et repère | `services/transit.py` (`request_for`, `group_ready`, `regroup`, `cancel_group`) |
+| Annulation libre tant que la caisse n'a pas validé | `orders.cancel_by_customer` |
+| WhatsApp : copies des notifications importantes (worker) | `common.notify(..., whatsapp=True)`, `common.send_whatsapp_pending`, `socle/whatsapp.send_template` |
+| API applicative complète pour le front-end et le mobile, CORS sur liste blanche | `web/v1.py`, `yfood/__init__.py` |
+| Front-end Vue : accueil (1re visite) → catalogue, panier avec carte, paiement (simulation), suivi, pro, postes, « À trancher » | `frontend/src/` |
+| Plats génériques (nom, catégorie, nature, prix, unité de vente, photos, ingrédients, description, halal) — plus de rubriques ni d'heures au niveau du plat | `catalog.save_item` |
+| Menus (petit-déjeuner, déjeuner, dîner, menu du jour…) : sélection de plats, import depuis un autre menu, plage horaire quotidienne (peut passer minuit), dates facultatives ; hors horaire le menu est retiré de la vente | `catalog.save_menu`, `menu_open`, `current_menus`, onglet « Menus » du front-end |
+| Un plat de restaurant ne se vend qu'à travers un menu ouvert (rattachement automatique si le client n'indique pas le menu) ; le catalogue B2B des fournisseurs reste permanent | `orders.price_line`, `catalog.open_entry` |
+| Menus réservés aux restaurants ; bars, glaciers, pâtisseries, cafés, commerces et fournisseurs publient leurs produits directement | `referentials.MENU_ACTIVITIES`, `uses_menus`, `catalog.save_item` |
+| Packages de visibilité : Classique (gratuit, 1 menu en ligne à la fois, 3 menus, 8 plats/menu), Extra 5 000, Supérieur 10 000, Élite 15 000 F/mois (3 menus en ligne à la fois) ; payés en ligne ; à l'expiration, retour au Classique et menus en trop repassés en brouillon. **Le package est contracté par établissement** (pas par structure) : onglet « Package » de l'établissement ; son prix est imputé à la comptabilité de l'établissement (6228, `subscription.charged`). Migration 0017 : les abonnements existants passent au plus ancien établissement | `referentials.DEFAULT_PLANS`, `accounts.request_subscription`, `enforce_capacity`, `/pro/establishments/<id>/plan` |
+| Package caché **Privilège** (au-dessus de tous en tout point, jamais proposé) : accordé ou retiré uniquement par le compte administrateur système (dashwood), page « 💎 Packages » | `referentials.HIDDEN_PLAN`, `accounts.grant_plan`, `revoke_grant`, `/admin/establishments` |
+| Comptabilité séparée par établissement : ventes, achats, dépenses et package imputés à un établissement précis (`scope_id`) ; onglet « Comptabilité » de l'établissement | `accounting/chart.py`, `Accounting.vue` |
+| Votes : un vote par compte (retirable, pas pour son propre établissement) ; échelle relative de 0 à 9 étoiles par demi-étoile (le plus voté = 9, 0 vote = 0) ; le classement suit le package puis les votes | `services/votes.py`, `POST /establishments/<slug>/vote`, `Stars.vue` |
+| Recherche et accueil : plats des packages Élite d'abord, puis Supérieur, Extra, Classique ; recherche par plat, ingrédient ou établissement | `accounts.search`, `/api/v1/catalog` |
+| Espace de l'établissement : couverture, logo, code QR, tous ses menus (servis ou non à cette heure) et produits, abonnement, avis, horaires | `/api/v1/establishments/<slug>` (+ `/qr.svg`, `/follow`), `frontend/src/views/Restaurant.vue` |
+| Cuisine d'origine du plat (24 cuisines : sénégalaise, malienne, chinoise, française, américaine…) : filtre et recherche | `referentials.CUISINES`, `/api/v1/catalog?cuisine=` |
+| Image refusée par Y-GPU (indécente, sans rapport avec la description) : supprimée de la fiche et du stockage dès le verdict (rang lu dans le constat : « deuxième image »…), la prochaine envoyée la remplace ; logo et couverture de la structure ou de l'établissement de même, sans relancer de revue | `validation.drop_rejected_images`, `reviews.drop_rejected_media`, `storage.delete` |
+| Verdict affiché sans recharger : la page pro se rafraîchit toutes les 5 s tant qu'un élément attend Y-GPU, puis montre le nouvel état ou les motifs du refus | `validation.last_verdict`, `reviews.verdict`, `composables/poll.js`, `EstablishmentEdit.vue`, `Structure.vue` |
+| Frais de livraison calculés localement : vol d'oiseau × 1,5 (haversine), position du navigateur sans carte, lieux de livraison enregistrés (« Chez moi », « Travail »…) | `transit.distance_km`, `estimate_route`, `services/places.py`, `/api/v1/me/places` |
+| Fiche détaillée d'un plat, catalogue de tous les plats des menus publiés | `/api/v1/dishes/<id>`, `/api/v1/catalog`, `DishCard.vue`, `DishDetail.vue` |
+| Établissements suivis par le client affichés avant tout le reste ; abonnés limités par package (Classique 100, Extra 5 000, Supérieur 50 000, Élite illimité) | `quality.followed_ids`, `quality.toggle_favorite` |
+| Adresses e-mail contrôlées (format, faute de frappe, domaine jetable ou réservé, déjà utilisée) avec la cause affichée ; invitation non partie → avertissement et notification à la personne qui invite ; lien d'activation vers la page `/activation/<code>` du front-end ; liens des e-mails de notification vers le front-end | `services/emails.py`, `mailer.deliver`, `staff.invite`, `/api/v1/auth/activation/<code>` |
+| Comptabilité : comptes 4675/4676/5217/7063/7064, livres de la plateforme (`scope_id = platform`) | `accounting/chart.py` |
+
+| Commande sans compte : nom, téléphone et position (le client accepte d'être localisé pour la livraison) ; numéro de commande, plats, nom, téléphone et position enregistrés | `checkout.place`, `transit.destination`, page « Panier » |
+| Frais de livraison calculés par Y-Food : vol d'oiseau × 1,5 (restaurants du plus éloigné au plus proche, puis client) ; 500 F + 150 F/km + 200 F par restaurant en plus, arrondi aux 50 F, 30 km au plus (paramètres `transit.*`) | `transit.estimate_route`, `settings.DEFAULTS` |
+| Structure = identité seulement (nom, logo, couverture, adresse, position, téléphone, email, NINEA, registre de commerce) ; le type (restaurant, fast-food, pizzeria, dibiterie, bar, glacier…) se choisit par établissement | `accounts.become_seller`, `create_establishment`, pages « Devenir revendeur », « Structure », « Établissements » |
+| Barre de navigation sur toutes les pages (Accueil, Tableau de bord, Catalogue, Connexion / Créer un compte / Déconnexion) ; connexion par pseudo + mot de passe, e-mail réservé à l'inscription et au mot de passe oublié | `frontend/src/App.vue`, `views/Dashboard.vue`, `/api/v1/auth/password/*` |
+
+Migrations : `0006` à `0016` (`services/platform.py`).
+
+## Couverture fonctionnelle (existant conservé)
 
 | Domaine | Implémentation |
 |---|---|
-| Comptes professionnels, qualification alimentaire, packages | `services/accounts.py`, `referentials.py`, `/admin/qualification`, `/admin/referentiels` |
-| Établissements : fiche, horaires (plages passant minuit), ouverture forcée, publication, QR code | `accounts.py`, `/pro/<id>/parametres`, `/e/<slug>/qr.svg` |
-| Équipe : postes standards et personnalisés, permissions par poste, historique d'affectations | `staff.py`, `access.py`, `/pro/<id>/equipe` |
-| Catalogue, options, allergènes, menus du jour à quantités limitées, disponibilité commerciale | `catalog.py`, `/pro/<id>/catalogue`, `/pro/<id>/menus` |
-| Validation IA des fiches (Workshop Cloud, repli moteur local), revue humaine motivée | `validation.py`, `/admin/validations` |
-| Commande : sur place / à emporter / livraison, réservation temporaire des quantités, idempotence | `orders.py`, `/e/<slug>/panier`, `/e/<slug>/commander` |
-| Caisse → cuisine → service / retrait / remise Y-Transit, 17 états, journal d'événements | `orders.py`, `/pro/<id>/caisse`, `cuisine`, `service`, `retrait`, `livraisons` |
-| Propositions de modification au client (quantité, retrait, remplacement), expiration | `orders.propose/respond`, `/commande/<n>/proposition` |
-| Annulations, refus, incidents, remise en stock, remboursements | `orders.py`, `payments.refund` |
-| Paiements : caisse (rendu monnaie), Wave / Orange Money (webhook HMAC), paiement à la livraison, portefeuille GPU | `payments.py`, `/api/v1/webhooks/payments/<op>` |
-| Livraison Y-Transit (README 4) : devis, mission idempotente `yfood-<commande>`, webhooks signés, réessais, rapprochement, note du livreur | `transit.py`, `/api/v1/webhooks/ytransit`, `/admin/transit` |
-| Stocks : ingrédients, unités convertibles, lots FEFO et péremptions, recettes, décrémentation auto, inventaires | `inventory.py`, `/pro/<id>/stocks` |
-| Achats, fournisseurs, factures jointes, dépenses | `inventory.py`, `/pro/<id>/achats` |
-| Approvisionnement entre professionnels (tarifs par volume, conditions figées, messagerie, réception en stock, règlement) | `supply.py`, `/pro/<id>/approvisionnement` |
-| Avis (une fois par commande), favoris, modération | `quality.py`, `/admin/avis` |
-| Statistiques (visites, conversion, délais, produits) | `stats.py`, `/pro/<id>/statistiques` |
-| Abonnements, relevés IA, paiements plateforme vérifiés par une autre personne | `accounts.py`, `payments.py`, `/admin/paiements` |
+| Établissements : fiche, horaires (plages passant minuit), ouverture forcée, publication automatique, QR code | `accounts.py` |
+| Équipe : postes standards et personnalisés, permissions par poste, historique d'affectations | `staff.py`, `access.py` |
+| Catalogue, menus (quantité et prix propres au menu restent possibles par l'API), disponibilité commerciale | `catalog.py` |
+| Commande : sur place / à emporter / livraison, réservation temporaire des quantités, idempotence | `orders.py`, `checkout.py` |
+| Caisse → cuisine → service / retrait / remise Y-Transit, journal d'événements | `orders.py`, postes du front-end |
+| Propositions de modification au client, annulations, refus, incidents, remise en stock | `orders.py` |
+| Stocks : ingrédients, lots et péremptions, recettes, inventaires ; achats, fournisseurs, dépenses | `inventory.py` |
+| Approvisionnement entre professionnels | `supply.py` (pages serveur `/pro/<id>/approvisionnement`) |
+| Avis, favoris, statistiques, abonnements | `quality.py`, `stats.py`, `accounts.py` |
+| Gestion locale hors ligne (appareils, instantané, synchronisation idempotente) | `local.py`, `/api/v1/local/*` |
+| Comptabilité indépendante (partie double, journal chaîné, clôtures signées, anomalies) | `yfood/accounting/` |
 
-## Exigences communes Cons
-
-- **Comptabilité type Y-Shops** : service indépendant (`yfood/accounting/`), partie double, journal chaîné
-  SHA-256, contre-passations, idempotence par événement, clôtures quotidiennes signées HMAC, anomalies.
-  Vues : établissement (`/pro/<id>/comptabilite`), consolidé propriétaire (`/pro/consolide`),
-  plateforme (`/admin/comptabilite`). Frais de livraison = dette envers Y-Transit, jamais un revenu de
-  l'établissement ; frais de service = dette envers Y-Food.
-- **Allocation GPU** : inscription, pause / reprise / révocation (`/compte/gpu`), contributions payées
-  poussées par Workshop Cloud (`POST /api/v1/gpu/contributions`, jeton de service, idempotent), portefeuille
-  séparé utilisable pour payer une commande, retraits validés par la finance.
-- **Gestion locale hors ligne** : appareils enregistrés (`/pro/<id>/appareils`, jeton affiché une fois,
-  stocké haché), `GET /api/v1/local/snapshot`, `POST /api/v1/local/sync` (lot idempotent, clé unique par
-  opération, conflits renvoyés sans effet, permissions du poste réévaluées à chaque synchronisation).
-- **Bus d'événements** : outbox transactionnelle relayée vers Redpanda (`KAFKA_TOPIC`) quand configuré.
+Les anciennes pages serveur (`/pro`, `/admin`, pages publiques) restent servies par l'API le temps que le
+front-end couvre aussi les stocks, l'approvisionnement B2B et l'administration (paramètres, référentiels,
+observabilité) ; elles seront retirées ensuite.
 
 ## Vérifications
 
-- 19 tests verts sur SQLite et sur PostgreSQL 16 : rendu de toutes les pages (public, pro, admin,
-  comptable restreint), parcours retrait complet avec écritures comptables, permissions par poste,
-  propositions acceptées / refusées, quantités limitées et réservations, menus du jour, webhook de paiement
-  signé et rejoué, remboursement, livraison Y-Transit (webhooks signés, doublons, mission unique, réessai
-  après panne), synchronisation locale idempotente et révocation, contributions GPU et paiement par
-  portefeuille, achats / pertes / inventaire, approvisionnement B2B, pipeline de validation, isolation.
-- Pile complète lancée dans un projet compose isolé (`yfood-verify`, port 5904, supprimé ensuite) :
-  commande → confirmation → préparation → encaissement → retrait ; vente reçue par le service comptable via le
-  rôle de lecture de l'outbox ; intégrité du journal sans problème ; toutes les pages pro en 200.
-- Revue de sécurité : CSP sans script inline, CSRF, en-têtes de sécurité, redirections internes uniquement,
-  prix et frais recalculés côté serveur, suivi de commande par jeton (comparaison à temps constant), clés
-  d'idempotence sans fuite de jeton, fichiers privés (factures) réservés au poste achats, signatures HMAC
-  à temps constant, montant du webhook de paiement contrôlé, rôle PostgreSQL créé sans concaténation,
-  clé de limitation des appareils dérivée du jeton (jamais stocké en clair dans Redis), téléphones du livreur
-  non conservés, limites de débit (connexion, inscription, commande, API).
+- 84 tests verts (SQLite) : dont panier multi-restaurants de bout en bout (devis, paiement simulé, attente du
+  dernier restaurant, mission unique à deux collectes, répartition, reversements, livres de la plateforme
+  équilibrés), annulation avant caisse avec remboursement et départ de la livraison, échec de paiement,
+  connexion Google, profil requis pour devenir revendeur, approbation du personnel, copies WhatsApp, parcours
+  complet par l'API `/api/v1` (jeton Bearer, révocation), validation Y-GPU (acceptée, refusée, indécise →
+  dashwood, indisponible, rappel, photo refusée supprimée, logo/couverture refusés supprimés).
+- Front-end : construction Docker (`node:22-alpine` → `nginx:1.27-alpine`) réussie ; SPA, manifeste et relais
+  `/api` vérifiés ; en-têtes de sécurité (CSP) présents.
 
 ## Reste à faire / limites
 
-- Remplacement des anciens conteneurs `yfood-*` : à faire par l'utilisateur (voir Démarrage).
-- Raccordement Y-Transit réel : créer une application partenaire dans la console Y-Transit, puis renseigner
-  `YTRANSIT_URL`, `YTRANSIT_API_KEY`, `YTRANSIT_WEBHOOK_SECRET`.
-- Validation IA spécialisée : moteur local tant que GPUServeur n'est pas terminé (aucun montant facturé sur
-  un échec).
+- **PayDunya** : l'adaptateur suit l'API publique connue ; à vérifier avec la documentation et les clés fournies
+  par PayDunya (adresses, champs, modes de retrait) avant de passer `PAYMENT_PROVIDER=paydunya`.
+- **Y-Transit** : accepter `pickups` (multi-collecte) et le supplément par arrêt, OSRM, acceptation « tout ou
+  rien », WhatsApp des livreurs, prime automatique — phase Y-Transit. Raccordement : créer l'application
+  partenaire dans la console Y-Transit puis renseigner `YTRANSIT_URL`, `YTRANSIT_API_KEY`,
+  `YTRANSIT_WEBHOOK_SECRET`, `YTRANSIT_PAYOUT_ACCOUNT`.
+- **Google** : créer l'identifiant client OAuth (application Web, origine = `FRONTEND_BASE_URL`) →
+  `GOOGLE_CLIENT_IDS`.
+- **WhatsApp** : faire valider par Meta le modèle utilitaire « notification » (3 paramètres).
+- **Conversation** (page de discussion relayée vers le modèle Y-Food de Y-GPU) : à brancher quand l'API de
+  conversation de GPUServeur sera prête.
+- Le panier d'une commande « paiement à la livraison » n'existe que dans l'ancien parcours serveur.
