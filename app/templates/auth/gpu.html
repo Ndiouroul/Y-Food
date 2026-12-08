@@ -1,0 +1,35 @@
+{% extends "layouts/dashboard.html" %}
+{% from "partials/macros.html" import csrf, page_head, badge, stat, empty %}
+{% block title %}Rémunération GPU{% endblock %}
+{% block main %}
+{% call page_head('Allocation de GPU', 'Mettez votre carte graphique à disposition du Workshop Cloud et soyez rémunéré.') %}{% endcall %}
+<div class="grid g3">{{ stat('Solde disponible', balance | fcfa, 'fa-wallet', 'Portefeuille distinct de la comptabilité des établissements') }}
+  {{ stat('Machines actives', allocations | selectattr('status', 'equalto', 'active') | list | length, 'fa-microchip') }}
+  {{ stat('Retraits', withdrawals | length, 'fa-money-bill-transfer') }}</div>
+<div class="grid g2" style="margin-top:1rem;align-items:start">
+  <div class="card"><div class="card-head"><h3>Mes machines</h3></div>
+    {% if allocations %}<div class="table-wrap"><table class="table"><tbody>{% for a in allocations %}<tr>
+      <td><strong>{{ a.device_name }}</strong><div class="small muted">{{ a.gpu_model }} · {{ a.vram_gb }} Go · {{ a.hours_per_day }} h/j</div><div class="mono small">{{ a.id }}</div></td><td>{{ badge(a.status) }}</td>
+      <td class="right">{% if a.status != 'revoked' %}<form method="post" class="row" style="gap:.3rem;justify-content:flex-end">{{ csrf() }}<input type="hidden" name="allocation_id" value="{{ a.id }}">
+        {% if a.status == 'active' %}<button class="btn btn-sm btn-outline" name="action" value="pause">Pause</button>{% else %}<button class="btn btn-sm btn-outline" name="action" value="resume">Reprendre</button>{% endif %}
+        <button class="btn btn-sm btn-ghost" name="action" value="revoke" data-confirm="Retirer définitivement cette machine ?">Retirer</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+    {% else %}{{ empty('fa-microchip', 'Aucune machine enregistrée.') }}{% endif %}
+    <div class="card-body"><form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="register">
+      <div class="grid g2"><div class="field"><label>Nom de la machine</label><input name="device_name" required></div><div class="field"><label>Modèle de GPU</label><input name="gpu_model" placeholder="RTX 3060"></div>
+      <div class="field"><label>Mémoire GPU (Go)</label><input name="vram_gb" type="number" min="1" max="1024" required></div><div class="field"><label>Disponibilité (h/jour)</label><input name="hours_per_day" type="number" min="1" max="24" required></div></div>
+      <button class="btn">Enregistrer la machine</button>
+      <p class="small muted">Installez l'agent Workshop Cloud et renseignez l'identifiant affiché : chaque tâche réalisée est créditée ici.</p></form></div></div>
+  <div class="stack">
+    <div class="card card-body"><h3>Demander un retrait</h3>
+      <form class="form" method="post">{{ csrf() }}<input type="hidden" name="action" value="withdraw">
+        <div class="grid g2"><div class="field"><label>Montant</label><input name="amount" inputmode="numeric" required></div>
+        <div class="field"><label>Moyen</label><select name="method"><option value="wave">Wave</option><option value="orange_money">Orange Money</option></select></div></div>
+        <div class="field"><label>Numéro</label><input name="phone" inputmode="tel" required></div>
+        <button class="btn">Demander</button></form></div>
+    <div class="card"><div class="card-head"><h3>Mouvements</h3></div><div class="table-wrap"><table class="table"><tbody>
+      {% for e in entries %}<tr><td>{{ kinds.get(e.kind, e.kind) }}<div class="small muted">{{ e.created_at | dt }}</div></td><td class="right"><strong style="color:{{ 'var(--green)' if e.amount > 0 else 'var(--red)' }}">{{ '+' if e.amount > 0 }}{{ e.amount | fcfa }}</strong></td></tr>
+      {% else %}<tr><td class="muted">Aucun mouvement.</td></tr>{% endfor %}</tbody></table></div></div>
+    {% if withdrawals %}<div class="card"><div class="card-head"><h3>Retraits</h3></div><div class="table-wrap"><table class="table"><tbody>{% for w in withdrawals %}<tr><td>{{ w.amount | fcfa }}<div class="small muted">{{ w.created_at | dt }}</div></td><td>{{ badge(w.status) }}</td><td class="mono small">{{ w.receipt_number }}</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+  </div>
+</div>
+{% endblock %}
